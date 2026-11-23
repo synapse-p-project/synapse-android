@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Synapse</string>
+    <string name="notification_channel_general">일반 알림</string>
+</resources>

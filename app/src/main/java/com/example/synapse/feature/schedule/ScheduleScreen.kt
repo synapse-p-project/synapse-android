@@ -2,6 +2,7 @@ package com.example.synapse.feature.schedule
 
 import com.example.synapse.ui.theme.synapseColor
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,12 +17,16 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,12 +56,14 @@ internal fun ScheduleScreen(
     onFocusHandled: () -> Unit,
     onOpenSchedule: (String) -> Unit,
     onAddSchedule: (LocalDate) -> Unit,
+    snackbarHostState: SnackbarHostState,
 ) {
     val now = rememberDeviceDateTime()
     val today = now.toLocalDate()
     var showList by rememberSaveable { mutableStateOf(false) }
     // With no explicit selection, the calendar follows the device date.
     var selectedEpochDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    var datePickerStart by rememberSaveable { mutableStateOf<Long?>(null) }
     LaunchedEffect(focusEpochDay) {
         if (focusEpochDay != null) {
             selectedEpochDay = focusEpochDay
@@ -70,7 +77,15 @@ internal fun ScheduleScreen(
         entries.sortedWith(compareBy({ it.event.date }, { it.event.time }))
     }
 
-    Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = bottomBar) { padding ->
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            Column {
+                SnackbarHost(snackbarHostState)
+                bottomBar()
+            }
+        },
+    ) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
                 .padding(horizontal = 24.dp).padding(top = 28.dp, bottom = 32.dp),
@@ -125,6 +140,8 @@ internal fun ScheduleScreen(
                     onChangeMonth = { selectedEpochDay = month.plusMonths(it).atDay(1).toEpochDay() },
                     todayDay = today.dayOfMonth.takeIf { YearMonth.from(today) == month },
                     onToday = { selectedEpochDay = null },
+                    datePickerExpanded = datePickerStart != null,
+                    onOpenDatePicker = { datePickerStart = selectedDate.toEpochDay() },
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val suffix = if (selectedDate == today) " · 오늘" else ""
@@ -135,6 +152,16 @@ internal fun ScheduleScreen(
                 }
             }
         }
+    }
+    datePickerStart?.let { epochDay ->
+        CalendarDatePickerSheet(
+            initialDate = LocalDate.ofEpochDay(epochDay),
+            onDismiss = { datePickerStart = null },
+            onConfirm = { date ->
+                selectedEpochDay = date.toEpochDay()
+                datePickerStart = null
+            },
+        )
     }
 }
 
@@ -147,10 +174,33 @@ internal fun MonthCalendar(
     onChangeMonth: (Long) -> Unit,
     todayDay: Int? = null,
     onToday: (() -> Unit)? = null,
+    datePickerExpanded: Boolean = false,
+    onOpenDatePicker: (() -> Unit)? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("${month.year}년 ${month.monthValue}월", Modifier.weight(1f), color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            val monthTitle = "${month.year}년 ${month.monthValue}월"
+            if (onOpenDatePicker == null) {
+                Text(monthTitle, Modifier.weight(1f), color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            } else {
+                Row(
+                    Modifier.weight(1f).heightIn(min = 48.dp)
+                        .semantics { stateDescription = if (datePickerExpanded) "날짜 선택 열림" else "날짜 선택 닫힘" }
+                        .clickable(role = Role.Button, onClickLabel = "날짜 선택", onClick = onOpenDatePicker),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(monthTitle, Modifier.weight(1f, fill = false), color = Ink,
+                        fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    val arrowColor = Muted
+                    Canvas(Modifier.size(14.dp).rotate(if (datePickerExpanded) 180f else 0f)) {
+                        val point = Offset(size.width * .5f, size.height * .65f)
+                        val stroke = 1.5.dp.toPx()
+                        drawLine(arrowColor, Offset(size.width * .24f, size.height * .38f), point, stroke, StrokeCap.Round)
+                        drawLine(arrowColor, point, Offset(size.width * .76f, size.height * .38f), stroke, StrokeCap.Round)
+                    }
+                }
+            }
             if (onToday != null) {
                 TextButton(onClick = onToday) {
                     Text("오늘", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)

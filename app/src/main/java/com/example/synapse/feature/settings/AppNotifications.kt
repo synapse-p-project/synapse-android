@@ -3,13 +3,64 @@ package com.example.synapse.feature.settings
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import android.util.Log
+import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import com.example.synapse.MainActivity
 import com.example.synapse.R
+import com.example.synapse.feature.discovery.DiscoveryItem
+import com.example.synapse.feature.discovery.DiscoverySource
+import com.example.synapse.feature.discovery.DiscoveryTimeLabel
 
 private const val GeneralChannelId = "synapse_general"
+internal const val ScheduleChannelId = "synapse_schedule_reminders"
+internal const val ExactAlarmPermissionDescription =
+    "정확한 알림 권한이 꺼져 있어 일정 알림이 지연될 수 있어요."
+
+internal fun openExactAlarmSettings(context: Context): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return false
+    val intent = Intent(
+        Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+        Uri.fromParts("package", context.packageName, null),
+    )
+    return try {
+        context.startActivity(intent)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
+    }
+}
+
+internal enum class NotificationDestination(val action: String, val idExtra: String, val authority: String) {
+    Discovery("com.example.synapse.OPEN_DISCOVERY", "com.example.synapse.DISCOVERY_ID", "discovery"),
+    Schedule("com.example.synapse.OPEN_SCHEDULE", "com.example.synapse.SCHEDULE_ID", "schedule");
+
+    fun makeIntent(context: Context, id: String) = Intent(context, MainActivity::class.java).apply {
+        action = this@NotificationDestination.action
+        data = Uri.Builder().scheme("synapse").authority(authority).appendPath(id).build()
+        putExtra(idExtra, id)
+        addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
+}
+
+internal data class NotificationTarget(val destination: NotificationDestination, val id: String)
+
+internal fun Intent.notificationTarget(): NotificationTarget? {
+    val destination = NotificationDestination.entries.firstOrNull { it.action == action } ?: return null
+    val id = getStringExtra(destination.idExtra)?.takeIf { it.isNotBlank() } ?: return null
+    return NotificationTarget(destination, id)
+}
 
 internal enum class AppNotificationStatus {
     PermissionRequired,
@@ -29,7 +80,14 @@ internal fun registerAppNotificationChannel(context: Context) {
     )
 }
 
-internal fun appNotificationStatus(context: Context): AppNotificationStatus {
+internal fun registerScheduleNotificationChannel(context: Context) {
+    context.getSystemService(NotificationManager::class.java).createNotificationChannel(
+        NotificationChannel(ScheduleChannelId, "일정 리마인더", NotificationManager.IMPORTANCE_DEFAULT)
+            .apply { lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE },
+    )
+}
+
+internal fun appNotificationStatus(context: Context, channelId: String = GeneralChannelId): AppNotificationStatus {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) {
@@ -38,10 +96,100 @@ internal fun appNotificationStatus(context: Context): AppNotificationStatus {
     val manager = context.getSystemService(NotificationManager::class.java)
     if (!manager.areNotificationsEnabled()) return AppNotificationStatus.AppBlocked
 
-    val channel = manager.getNotificationChannel(GeneralChannelId)
+    val channel = manager.getNotificationChannel(channelId)
     return if (channel == null || channel.importance == NotificationManager.IMPORTANCE_NONE) {
         AppNotificationStatus.ChannelBlocked
     } else {
         AppNotificationStatus.Allowed
+    }
+}
+
+internal fun publishDiscoveryNotification(context: Context, item: DiscoveryItem) {
+    val settings = SettingsPreferences(context)
+    if (item.source.isFixture || !shouldPublishDiscoveryAlert(
+            item.source,
+            settings.discoveryNotificationsEnabled(),
+            settings.smsDiscoveryNotificationsEnabled(),
+            settings.kakaoDiscoveryNotificationsEnabled(),
+        )
+    ) return
+    if (item.source == DiscoverySource.TestMessage &&
+        context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE == 0
+    ) return
+
+    try {
+        // SMS discoveries can arrive before the activity has initialized the channel.
+        registerAppNotificationChannel(context)
+        if (appNotificationStatus(context) != AppNotificationStatus.Allowed) return
+        val event = item.details
+        val details = listOfNotNull(
+            event.title.takeIf { it.isNotBlank() },
+            event.date?.toString(),
+            event.time?.format(DiscoveryTimeLabel),
+            event.place.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        val previewEnabled = settings.discoveryNotificationPreviewEnabled()
+        val content = details.takeIf { it.isNotBlank() } ?: "새로운 일정 정보를 확인해 보세요."
+        val intent = NotificationDestination.Discovery.makeIntent(context, item.id)
+        val target = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
+        val genericPreview = NotificationCompat.Builder(context, GeneralChannelId)
+            .setSmallIcon(R.drawable.ic_discovery_notification)
+            .setContentTitle("새로운 일정 정보가 있어요")
+            .setContentText("새로운 발견 내용을 확인해 보세요.")
+            .build()
+        val notification = NotificationCompat.Builder(context, GeneralChannelId)
+            .setSmallIcon(R.drawable.ic_discovery_notification)
+            .setContentTitle("새로운 일정을 발견했어요!")
+            .setContentText(content)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(content))
+            .setVisibility(if (previewEnabled) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(genericPreview)
+            .setContentIntent(target)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(item.id, 0, notification)
+    } catch (error: SecurityException) {
+        // Permission or notification access may change between checking and posting.
+        Log.w("DiscoveryNotification", "Unable to post discovery notification", error)
+    }
+}
+
+internal fun publishDiscoveryRegistrationNotification(context: Context, id: String, event: com.example.synapse.feature.discovery.DiscoveredEvent) {
+    val settings = SettingsPreferences(context)
+    if (!settings.discoveryRegistrationNotificationsEnabled()) return
+    try {
+        registerAppNotificationChannel(context)
+        if (appNotificationStatus(context) != AppNotificationStatus.Allowed) return
+        val details = listOfNotNull(
+            event.title.takeIf { it.isNotBlank() },
+            event.date.toString(),
+            event.time.format(DiscoveryTimeLabel),
+            event.place.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        val previewEnabled = settings.discoveryNotificationPreviewEnabled()
+        val content = details.takeIf { it.isNotBlank() } ?: "발견한 정보가 캘린더에 등록되었어요."
+        val generic = NotificationCompat.Builder(context, GeneralChannelId)
+            .setSmallIcon(R.drawable.ic_discovery_notification)
+            .setContentTitle("일정을 등록했어요")
+            .setContentText("캘린더에서 등록한 일정을 확인해 보세요.")
+            .build()
+        val target = PendingIntent.getActivity(
+            context, 0, NotificationDestination.Schedule.makeIntent(context, id), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, GeneralChannelId)
+            .setSmallIcon(R.drawable.ic_discovery_notification)
+            .setContentTitle("발견한 정보를 일정에 등록했어요")
+            .setContentText(content)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(content))
+            .setVisibility(if (previewEnabled) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(generic)
+            .setContentIntent(target)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify("registered/$id", 0, notification)
+    } catch (error: SecurityException) {
+        Log.w("DiscoveryNotification", "Unable to post registration notification", error)
     }
 }

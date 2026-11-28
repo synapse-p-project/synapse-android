@@ -11,6 +11,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,22 +41,37 @@ import com.example.synapse.feature.discovery.DiscoveryDetailScreen
 import com.example.synapse.feature.discovery.DiscoveryEditScreen
 import com.example.synapse.feature.discovery.AiDiscoveryListScreen
 import com.example.synapse.feature.discovery.DiscoveryFilter
+import com.example.synapse.feature.discovery.discoveriesForFilter
 import com.example.synapse.feature.discovery.DiscoveryRegistrationScreen
 import com.example.synapse.feature.discovery.DiscoveryStore
-import com.example.synapse.feature.discovery.DiscoveryStatus
 import com.example.synapse.feature.discovery.ManualScheduleRegistrationScreen
 import com.example.synapse.feature.discovery.ScheduleDetailScreen
 import com.example.synapse.feature.discovery.ScheduleEditScreen
 import com.example.synapse.feature.discovery.SmsNotificationSettingsScreen
+import com.example.synapse.feature.discovery.MessageConnectionScreen
+import com.example.synapse.feature.discovery.KakaoConnectionScreen
 import com.example.synapse.feature.discovery.TestMessageInputScreen
 import com.example.synapse.feature.discovery.TestMessageReviewScreen
 import com.example.synapse.feature.discovery.canonicalDiscoveryId
 import com.example.synapse.feature.discovery.discoveryItems
 import com.example.synapse.feature.discovery.discoveryListEntries
 import com.example.synapse.feature.schedule.ScheduleScreen
+import com.example.synapse.feature.schedule.ReminderOption
+import com.example.synapse.feature.schedule.ReminderReservation
+import com.example.synapse.feature.schedule.ScheduleReminders
 import com.example.synapse.feature.settings.SettingsScreen
 import com.example.synapse.feature.settings.AppNotificationSettingsScreen
+import com.example.synapse.feature.settings.AiDiscoveryNotificationSettingsScreen
+import com.example.synapse.feature.settings.PrivacyPolicyScreen
 import com.example.synapse.feature.settings.ThemePreference
+import com.example.synapse.feature.support.CustomerInquiryScreen
+import com.example.synapse.feature.support.CustomerInquiryViewModel
+import com.example.synapse.feature.support.DebugMockScenario
+import com.example.synapse.feature.support.customerInquiryRepository
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import com.example.synapse.feature.settings.NotificationDestination
+import com.example.synapse.feature.settings.NotificationTarget
 import com.example.synapse.feature.today.LineIcon
 import com.example.synapse.feature.today.TodayScreen
 import java.time.LocalDate
@@ -79,7 +95,12 @@ private const val DiscoveryEdit = "discovery/edit"
 private const val TestMessageInput = "discovery/test-message"
 private const val TestMessageReview = "discovery/test-message/review"
 private const val SmsNotificationSettings = "settings/sms-notifications"
+private const val MessageConnections = "settings/message-connections"
+private const val KakaoConnectionSettings = "settings/kakao-connection"
 private const val AppNotificationSettings = "settings/app-notifications"
+private const val AiDiscoveryNotificationSettings = "settings/ai-discovery-notifications"
+private const val PrivacyPolicy = "settings/privacy-policy"
+private const val CustomerInquiry = "settings/customer-inquiry"
 private const val OriginalMessageKey = "original_message"
 private const val AnalysisDayKey = "analysis_day"
 private const val ScheduleDetail = "schedule/detail"
@@ -88,14 +109,21 @@ private const val ScheduleCreate = "schedule/create"
 private const val ScheduleDate = "epochDay"
 
 @Composable
-internal fun SynapseNavigation(theme: ThemePreference, onThemeChange: (ThemePreference) -> Unit) {
+internal fun SynapseNavigation(
+    theme: ThemePreference,
+    notificationTarget: NotificationTarget?,
+    onNotificationHandled: () -> Unit,
+    onThemeChange: (ThemePreference) -> Unit,
+) {
     val controller = rememberNavController()
     val discoverySnackbar = remember { SnackbarHostState() }
+    val scheduleSnackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val currentTheme by rememberUpdatedState(theme)
     val updateTheme by rememberUpdatedState(onThemeChange)
     val context = LocalContext.current.applicationContext
     val discoveryStore = remember(context) { DiscoveryStore(context) }
+    val reminders = remember(context) { ScheduleReminders(context) }
     val isDebuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     val items = remember(isDebuggable) { discoveryItems(isDebuggable) }
     var testMessages by remember(discoveryStore) { mutableStateOf(discoveryStore.testMessages()) }
@@ -113,6 +141,18 @@ internal fun SynapseNavigation(theme: ThemePreference, onThemeChange: (ThemePref
         }
     }
     var schedules by remember(discoveryStore) { mutableStateOf(discoveryStore.schedules()) }
+    fun refreshScheduleReminder(id: String) {
+        schedules = discoveryStore.schedules()
+        val schedule = schedules.firstOrNull { it.id == id } ?: return
+        val message = when (reminders.replace(schedule)) {
+            ReminderReservation.Past -> "일정은 저장했어요. 알림 시각이 지나 예약하지 않았어요."
+            ReminderReservation.Failed -> "일정은 저장했지만 알림을 예약하지 못했어요."
+            ReminderReservation.Inexact -> "알림이 지연될 수 있어요."
+            else -> null
+        }
+        scheduleSnackbar.currentSnackbarData?.dismiss()
+        if (message != null) scope.launch { scheduleSnackbar.showSnackbar(message, duration = SnackbarDuration.Long) }
+    }
     var scheduleFocus by rememberSaveable { mutableStateOf<Long?>(null) }
     val entry by controller.currentBackStackEntryAsState()
     val openDiscovery: (String) -> Unit = { id ->
@@ -137,8 +177,35 @@ internal fun SynapseNavigation(theme: ThemePreference, onThemeChange: (ThemePref
             }
         }
     }
+    LaunchedEffect(notificationTarget, entry != null) {
+        val target = notificationTarget ?: return@LaunchedEffect
+        val id = canonicalDiscoveryId(target.id)
+        val currentEntry = controller.currentBackStackEntry ?: return@LaunchedEffect
+        val fromHome = currentEntry.destination.route == MainTab.Today.route
+        val detailRoute = when (target.destination) {
+            NotificationDestination.Discovery -> {
+                val exists = discoveryEntries.any { it.item.id == id }
+                if (fromHome || !exists) controller.navigate(DiscoveryList) { launchSingleTop = true }
+                DiscoveryDetail.takeIf { exists }
+            }
+            NotificationDestination.Schedule -> {
+                val schedule = schedules.firstOrNull { it.id == id }
+                if (fromHome || schedule == null) selectTab(MainTab.Schedule)
+                ScheduleDetail.takeIf { schedule != null }
+            }
+        }
+        if (detailRoute != null && (currentEntry.destination.route != "$detailRoute/{$DiscoveryId}" ||
+                currentEntry.arguments?.getString(DiscoveryId) != id)
+        ) {
+            controller.navigate("$detailRoute/${Uri.encode(id)}")
+        }
+        onNotificationHandled()
+    }
     val openSmsSettings: () -> Unit = {
         controller.navigate(SmsNotificationSettings) { launchSingleTop = true }
+    }
+    val openMessageConnections: () -> Unit = {
+        controller.navigate(MessageConnections) { launchSingleTop = true }
     }
     val bottomBar: @Composable () -> Unit = {
         val selectedTab = MainTab.entries.firstOrNull { it.route == entry?.destination?.route }
@@ -157,9 +224,11 @@ internal fun SynapseNavigation(theme: ThemePreference, onThemeChange: (ThemePref
         composable(MainTab.Today.route) {
             TodayScreen(
                 bottomBar = bottomBar,
-                discoveryCount = discoveryEntries.count { it.status == DiscoveryStatus.New },
+                discoveryCount = discoveriesForFilter(discoveryEntries, DiscoveryFilter.New).size,
                 onOpenDiscovery = {
-                    controller.navigate(DiscoveryList) { launchSingleTop = true }
+                    controller.navigate("$DiscoveryList?$DiscoveryFilterKey=${DiscoveryFilter.New.name}") {
+                        launchSingleTop = true
+                    }
                 },
                 onOpenArchive = { controller.navigate(DiscoveryArchive) { launchSingleTop = true } },
                 entries = schedules,
@@ -170,6 +239,7 @@ internal fun SynapseNavigation(theme: ThemePreference, onThemeChange: (ThemePref
         }
         composable(MainTab.Schedule.route) {
             ScheduleScreen(
+                snackbarHostState = scheduleSnackbar,
                 bottomBar = bottomBar,
                 entries = schedules,
                 focusEpochDay = scheduleFocus,
@@ -184,7 +254,10 @@ internal fun SynapseNavigation(theme: ThemePreference, onThemeChange: (ThemePref
             SettingsScreen(
                 bottomBar = bottomBar,
                 onNotifications = { controller.navigate(AppNotificationSettings) { launchSingleTop = true } },
-                onMessageConnection = openSmsSettings,
+                onMessageConnection = openMessageConnections,
+                onDiscoveryNotifications = { controller.navigate(AiDiscoveryNotificationSettings) { launchSingleTop = true } },
+                onCustomerInquiry = { controller.navigate(CustomerInquiry) { launchSingleTop = true } },
+                onPrivacyPolicy = { controller.navigate(PrivacyPolicy) { launchSingleTop = true } },
                 theme = currentTheme,
                 onThemeChange = updateTheme,
             )
@@ -194,6 +267,44 @@ internal fun SynapseNavigation(theme: ThemePreference, onThemeChange: (ThemePref
         }
         composable(SmsNotificationSettings) {
             SmsNotificationSettingsScreen(onBack = { controller.popBackStack() })
+        }
+        composable(MessageConnections) {
+            MessageConnectionScreen(
+                onBack = { controller.popBackStack() },
+                onSmsSettings = openSmsSettings,
+                onKakaoSettings = { controller.navigate(KakaoConnectionSettings) { launchSingleTop = true } },
+                onPrivacyPolicy = { controller.navigate(PrivacyPolicy) { launchSingleTop = true } },
+            )
+        }
+        composable(KakaoConnectionSettings) {
+            KakaoConnectionScreen(onBack = { controller.popBackStack() })
+        }
+        composable(AiDiscoveryNotificationSettings) {
+            AiDiscoveryNotificationSettingsScreen(onBack = { controller.popBackStack() })
+        }
+        composable(PrivacyPolicy) {
+            PrivacyPolicyScreen(onBack = { controller.popBackStack() })
+        }
+        composable(CustomerInquiry) { inquiryEntry ->
+            val inquiryViewModel = remember(inquiryEntry, context) {
+                ViewModelProvider(inquiryEntry, object : ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                        CustomerInquiryViewModel(
+                            repositoryForScenario = { scenario -> customerInquiryRepository(isDebuggable, scenario) },
+                            isDebugBuild = isDebuggable,
+                        ) as T
+                })[CustomerInquiryViewModel::class.java]
+            }
+            CustomerInquiryScreen(
+                viewModel = inquiryViewModel,
+                isDebugBuild = isDebuggable,
+                onBack = { controller.popBackStack() },
+                onReturnToSettings = {
+                    inquiryViewModel.clearAfterLeaving()
+                    controller.popBackStack(MainTab.Settings.route, inclusive = false)
+                },
+            )
         }
         // Keep the existing archive route as an entry point to the unified list.
         listOf(DiscoveryListRoute to DiscoveryFilter.All, DiscoveryArchive to DiscoveryFilter.Archived).forEach { (route, defaultFilter) ->
@@ -297,11 +408,11 @@ internal fun SynapseNavigation(theme: ThemePreference, onThemeChange: (ThemePref
                 item = item,
                 registered = item.id in registrations,
                 onBack = { controller.popBackStack() },
-                onSave = { event ->
+                onSave = { event, reminder ->
                     if (controller.currentBackStackEntry == registrationEntry) {
-                        val savedEvent = discoveryStore.register(item.id, event)
+                        val savedEvent = discoveryStore.register(item.id, event, reminder)
                         registrations = discoveryStore.registeredEvents()
-                        schedules = discoveryStore.schedules()
+                        refreshScheduleReminder(item.id)
                         scheduleFocus = savedEvent.date.toEpochDay()
                         controller.navigate(MainTab.Schedule.route) {
                             popUpTo(MainTab.Today.route)
@@ -320,10 +431,10 @@ internal fun SynapseNavigation(theme: ThemePreference, onThemeChange: (ThemePref
             ManualScheduleRegistrationScreen(
                 date = LocalDate.ofEpochDay(epochDay),
                 onBack = { controller.popBackStack() },
-                onSave = { event ->
+                onSave = { event, reminder ->
                     if (controller.currentBackStackEntry == createEntry) {
-                        val saved = discoveryStore.addManualSchedule(event)
-                        schedules = discoveryStore.schedules()
+                        val saved = discoveryStore.addManualSchedule(event, reminder)
+                        refreshScheduleReminder(saved.id)
                         scheduleFocus = saved.event.date.toEpochDay()
                         controller.navigate("$ScheduleDetail/${Uri.encode(saved.id)}") {
                             popUpTo(createEntry.destination.id) { inclusive = true }
@@ -337,12 +448,15 @@ internal fun SynapseNavigation(theme: ThemePreference, onThemeChange: (ThemePref
             val id = scheduleEntry.arguments?.getString(DiscoveryId)?.let(::canonicalDiscoveryId)
             val schedule = schedules.firstOrNull { it.id == id } ?: return@composable
             ScheduleDetailScreen(
+                snackbarHostState = scheduleSnackbar,
                 event = schedule.event,
                 source = schedule.displaySource,
+                reminder = schedule.reminder?.option ?: ReminderOption.None,
                 onBack = { controller.popBackStack() },
                 onEdit = { editSchedule(schedule.id) },
                 onDelete = {
                     if (controller.currentBackStackEntry == scheduleEntry && discoveryStore.deleteSchedule(schedule.id)) {
+                        reminders.cancel(schedule.id)
                         registrations = discoveryStore.registeredEvents()
                         schedules = discoveryStore.schedules()
                         archivedIds = discoveryStore.archivedIds()
@@ -356,11 +470,12 @@ internal fun SynapseNavigation(theme: ThemePreference, onThemeChange: (ThemePref
             val schedule = schedules.firstOrNull { it.id == id } ?: return@composable
             ScheduleEditScreen(
                 event = schedule.event,
+                reminder = schedule.reminder?.option ?: ReminderOption.None,
                 onBack = { controller.popBackStack() },
-                onSave = { event ->
-                    if (controller.currentBackStackEntry == editEntry && discoveryStore.updateSchedule(schedule.id, event)) {
+                onSave = { event, reminder ->
+                    if (controller.currentBackStackEntry == editEntry && discoveryStore.updateSchedule(schedule.id, event, reminder)) {
                         registrations = discoveryStore.registeredEvents()
-                        schedules = discoveryStore.schedules()
+                        refreshScheduleReminder(schedule.id)
                         if (event.date != schedule.event.date) scheduleFocus = event.date.toEpochDay()
                         controller.popBackStack()
                     }

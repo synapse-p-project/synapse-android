@@ -56,6 +56,14 @@ internal enum class DiscoveryFilter(val label: String, val status: DiscoveryStat
     Archived("보관함", DiscoveryStatus.Archived),
 }
 
+internal fun discoveriesForFilter(
+    entries: List<DiscoveryListEntry>,
+    filter: DiscoveryFilter,
+): List<DiscoveryListEntry> {
+    val activeEntries = entries.filterNot { it.status == DiscoveryStatus.Archived }
+    return if (filter == DiscoveryFilter.All) activeEntries else entries.filter { it.status == filter.status }
+}
+
 @Composable
 internal fun AiDiscoveryListScreen(
     entries: List<DiscoveryListEntry>,
@@ -67,8 +75,8 @@ internal fun AiDiscoveryListScreen(
     onAnalyzeMessage: () -> Unit,
 ) {
     var filter by rememberSaveable(initialFilter) { mutableStateOf(initialFilter) }
-    val activeEntries = entries.filterNot { it.status == DiscoveryStatus.Archived }
-    val visible = if (filter == DiscoveryFilter.All) activeEntries else entries.filter { it.status == filter.status }
+    val activeEntries = discoveriesForFilter(entries, DiscoveryFilter.All)
+    val visible = discoveriesForFilter(entries, filter)
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = bottomBar,

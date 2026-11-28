@@ -2,12 +2,20 @@ package com.example.synapse.feature.discovery
 
 import com.example.synapse.ui.theme.synapseColor
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.Settings
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -18,12 +26,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.error
@@ -37,8 +47,20 @@ import com.example.synapse.feature.schedule.ScheduleDateDialog
 import com.example.synapse.feature.schedule.ScheduleDeleteDialog
 import com.example.synapse.feature.schedule.ScheduleDiscardDialog
 import com.example.synapse.feature.schedule.ScheduleFormInput
+import com.example.synapse.feature.schedule.ReminderOption
+import com.example.synapse.feature.schedule.canScheduleExactReminders
 import com.example.synapse.feature.schedule.ScheduleTimeDialog
 import com.example.synapse.feature.today.LineIcon
+import com.example.synapse.feature.settings.AppNotificationStatus
+import com.example.synapse.feature.settings.ExactAlarmPermissionDescription
+import com.example.synapse.feature.settings.ScheduleChannelId
+import com.example.synapse.feature.settings.appNotificationStatus
+import com.example.synapse.feature.settings.openExactAlarmSettings
+import com.example.synapse.ui.rememberDeviceDateTime
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import java.time.ZoneId
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
@@ -182,7 +204,7 @@ internal fun DiscoveryEditScreen(
         event = item.editedEvent ?: item.event,
         draft = item.smsDraft,
         onBack = onBack,
-        onSave = onSave,
+        onSave = { updated, _ -> onSave(updated) },
     )
 }
 
@@ -191,7 +213,7 @@ internal fun DiscoveryRegistrationScreen(
     item: DiscoveryItem,
     registered: Boolean,
     onBack: () -> Unit,
-    onSave: (DiscoveredEvent) -> Unit,
+    onSave: (DiscoveredEvent, ReminderOption) -> Unit,
 ) {
     val source = item.source
     ScheduleForm(
@@ -202,6 +224,7 @@ internal fun DiscoveryRegistrationScreen(
         },
         onBack = onBack,
         onSave = onSave,
+        initialReminder = ReminderOption.TenMinutes,
         canSave = !registered,
         draft = item.smsDraft,
         header = {
@@ -241,7 +264,7 @@ internal fun DiscoveryRegistrationScreen(
 internal fun ManualScheduleRegistrationScreen(
     date: LocalDate,
     onBack: () -> Unit,
-    onSave: (DiscoveredEvent) -> Unit,
+    onSave: (DiscoveredEvent, ReminderOption) -> Unit,
 ) {
     ScheduleForm(
         pageTitle = "일정 등록",
@@ -250,12 +273,16 @@ internal fun ManualScheduleRegistrationScreen(
         initialDate = date,
         onBack = onBack,
         onSave = onSave,
+        initialReminder = ReminderOption.TenMinutes,
     )
 }
 
 @Composable
-internal fun ScheduleEditScreen(event: DiscoveredEvent, onBack: () -> Unit, onSave: (DiscoveredEvent) -> Unit) {
-    ScheduleForm("일정 수정", "수정 완료", event, onBack, onSave)
+internal fun ScheduleEditScreen(
+    event: DiscoveredEvent, reminder: ReminderOption, onBack: () -> Unit,
+    onSave: (DiscoveredEvent, ReminderOption) -> Unit,
+) {
+    ScheduleForm("일정 수정", "수정 완료", event, onBack, onSave, initialReminder = reminder)
 }
 
 @Composable
@@ -264,10 +291,11 @@ private fun ScheduleForm(
     submitLabel: String,
     event: DiscoveredEvent?,
     onBack: () -> Unit,
-    onSave: (DiscoveredEvent) -> Unit,
+    onSave: (DiscoveredEvent, ReminderOption) -> Unit,
     canSave: Boolean = true,
     draft: ExtractedSchedule? = null,
     initialDate: LocalDate? = null,
+    initialReminder: ReminderOption? = null,
     header: @Composable () -> Unit = {},
     footer: @Composable () -> Unit = {},
 ) {
@@ -283,6 +311,7 @@ private fun ScheduleForm(
     var minuteOfDay by rememberSaveable { mutableStateOf(initial.minuteOfDay) }
     var place by rememberSaveable { mutableStateOf(initial.place) }
     var memo by rememberSaveable { mutableStateOf(initial.memo) }
+    var reminder by rememberSaveable { mutableStateOf(initialReminder ?: ReminderOption.None) }
     var picker by rememberSaveable { mutableStateOf<SchedulePicker?>(null) }
     var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     val input = ScheduleFormInput(title, dateValue, minuteOfDay, place, memo)
@@ -291,7 +320,7 @@ private fun ScheduleForm(
     val validatedEvent = input.toEvent()
     val focusManager = LocalFocusManager.current
     val requestExit: () -> Unit = {
-        if (input == initial) {
+        if (input == initial && reminder == (initialReminder ?: ReminderOption.None)) {
             onBack()
         } else {
             focusManager.clearFocus()
@@ -323,7 +352,7 @@ private fun ScheduleForm(
 
     DiscoveryPage(pageTitle, requestExit, actions = {
         ScheduleActionButton(submitLabel, enabled = canSave && validatedEvent != null, onClick = {
-            if (canSave && validatedEvent != null) onSave(validatedEvent)
+            if (canSave && validatedEvent != null) onSave(validatedEvent, reminder)
         })
         DiscoverySecondaryAction("취소", requestExit)
     }) {
@@ -342,8 +371,140 @@ private fun ScheduleForm(
             picker = SchedulePicker.Time
         }
         EditField("장소", place, { place = it }, icon = "pin")
+        if (initialReminder != null) {
+            ReminderPicker(reminder, validatedEvent) { reminder = it }
+        }
         EditField("메모", memo, { memo = it }, placeholder = "메모를 입력해 주세요", singleLine = false)
         footer()
+    }
+}
+
+@Composable
+private fun ReminderPicker(
+    option: ReminderOption,
+    event: DiscoveredEvent?,
+    onSelect: (ReminderOption) -> Unit,
+) {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var exactAllowed by remember { mutableStateOf(canScheduleExactReminders(context)) }
+    var status by remember { mutableStateOf(appNotificationStatus(context, ScheduleChannelId)) }
+    var settingsError by remember { mutableStateOf(false) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        status = appNotificationStatus(context, ScheduleChannelId)
+    }
+    DisposableEffect(context, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                exactAllowed = canScheduleExactReminders(context)
+                status = appNotificationStatus(context, ScheduleChannelId)
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    ScheduleField("알림", onClick = { expanded = true }) {
+        Text(option.label, Modifier.weight(1f), color = Ink, fontSize = 14.sp, lineHeight = 20.sp)
+        DiscoveryIcon("bell", Muted)
+        LineIcon("chevron", Muted, Modifier.size(16.dp).rotate(90f))
+    }
+    if (expanded) {
+        ReminderOptionsSheet(option, onDismiss = { expanded = false }) {
+            onSelect(it)
+            expanded = false
+        }
+    }
+    if (option == ReminderOption.None) return
+
+    val zone = ZoneId.systemDefault()
+    val now = rememberDeviceDateTime().atZone(zone).toInstant()
+    val trigger = event?.let { option.trigger(it, zone) }
+    if (trigger != null && trigger <= now) {
+        Text("선택한 알림 시각이 지났어요. 일정은 저장할 수 있어요.", color = Muted, fontSize = 13.sp)
+        return
+    }
+    fun openSettings(intent: Intent) {
+        try {
+            context.startActivity(intent)
+            settingsError = false
+        } catch (_: ActivityNotFoundException) {
+            settingsError = true
+        } catch (_: SecurityException) {
+            settingsError = true
+        }
+    }
+    if (!exactAllowed) {
+        Text(ExactAlarmPermissionDescription, color = Muted, fontSize = 13.sp)
+        TextButton(onClick = {
+            settingsError = !openExactAlarmSettings(context)
+        }) { Text("권한 설정하기") }
+    }
+    if (status != AppNotificationStatus.Allowed) {
+        Text("Android 알림이 차단되어 있어요. 일정은 저장할 수 있어요.", color = Muted, fontSize = 13.sp)
+        TextButton(onClick = {
+            if (status == AppNotificationStatus.PermissionRequired) {
+                launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                val intent = if (status == AppNotificationStatus.ChannelBlocked) {
+                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_CHANNEL_ID, ScheduleChannelId)
+                } else Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                openSettings(intent.putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+            }
+        }) { Text(if (status == AppNotificationStatus.PermissionRequired) "알림 권한 요청" else "일정 알림 설정 열기") }
+    }
+    if (settingsError) Text("이 기기에서 알림 설정을 열 수 없어요.", color = Muted, fontSize = 13.sp)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ReminderOptionsSheet(
+    option: ReminderOption,
+    onDismiss: () -> Unit,
+    onConfirm: (ReminderOption) -> Unit,
+) {
+    var selection by rememberSaveable { mutableStateOf(option) }
+    val checkTint = synapseColor(Accent, Color(0xFFC1CBFF))
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = Ink,
+        tonalElevation = 0.dp,
+        dragHandle = { BottomSheetDefaults.DragHandle(color = Outline) },
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(
+                Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("알림 시간 설정", color = Ink, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text("일정 시작 전에 알림을 받을 수 있어요.", color = Muted, fontSize = 14.sp, lineHeight = 20.sp)
+                }
+                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    ReminderOption.entries.forEach { choice ->
+                        val selected = selection == choice
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(FieldShape)
+                                .background(if (selected) Lavender else Color.Transparent)
+                                .selectable(selected, role = Role.RadioButton) { selection = choice }
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(choice.label, Modifier.weight(1f), color = Ink, fontSize = 14.sp, lineHeight = 20.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+                            if (selected) DiscoveryIcon("check", checkTint)
+                        }
+                    }
+                }
+            }
+            ScheduleActionButton("확인", onClick = { onConfirm(selection) })
+        }
     }
 }
 
@@ -351,9 +512,11 @@ private fun ScheduleForm(
 internal fun ScheduleDetailScreen(
     event: DiscoveredEvent,
     source: String?,
+    reminder: ReminderOption,
     onBack: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    snackbarHostState: SnackbarHostState,
 ) {
     var confirmDelete by rememberSaveable { mutableStateOf(false) }
     val danger = synapseColor(Color(0xFFD6455D), Color(0xFFFF9BAA))
@@ -366,7 +529,7 @@ internal fun ScheduleDetailScreen(
             },
         )
     }
-    DiscoveryPage("일정 상세", onBack, actions = {
+    DiscoveryPage("일정 상세", onBack, snackbarHostState = snackbarHostState, actions = {
         ScheduleActionButton("일정 수정", onEdit)
         ScheduleActionButton(
             label = "일정 삭제",
@@ -384,7 +547,8 @@ internal fun ScheduleDetailScreen(
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp)) {
                 DetailRow("날짜", event.date.format(DetailDate), "calendar")
                 DetailRow("시간", event.time.format(DiscoveryTimeLabel), "clock")
-                DetailRow("장소", event.place.ifBlank { "미정" }, "pin", last = source == null)
+                DetailRow("장소", event.place.ifBlank { "미정" }, "pin")
+                DetailRow("알림", reminder.label, "bell", last = source == null)
                 if (source != null) DetailRow("출처", source, "chat", last = true)
             }
         }
@@ -402,12 +566,14 @@ internal fun DiscoveryPage(
     title: String,
     onBack: () -> Unit,
     actions: (@Composable ColumnScope.() -> Unit)? = null,
+    snackbarHostState: SnackbarHostState? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     Scaffold(
         modifier = Modifier.imePadding(),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = { DiscoveryTopBar(title, onBack) },
+        snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
         bottomBar = {
             if (actions != null) {
                 Column(

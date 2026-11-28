@@ -1,6 +1,7 @@
 package com.example.synapse.feature.discovery
 
 import android.content.SharedPreferences
+import com.example.synapse.feature.schedule.ReminderOption
 import com.example.synapse.feature.schedule.ScheduleEntry
 import com.example.synapse.feature.schedule.SampleSchedules
 import com.example.synapse.feature.schedule.todaySchedules
@@ -15,6 +16,74 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DiscoveryStoreTest {
+    @Test
+    fun todayNewDiscoveryCountUsesExactlyTheNewFilterIncludingEmptyState() {
+        val discoveredAt = LocalDateTime.of(2026, 11, 25, 9, 0)
+        val entries = listOf(
+            DiscoveryListEntry(DiscoveryItem("new", SampleDiscovery, "new", discoveredAt, DiscoverySource.TestMessage), DiscoveryStatus.New),
+            DiscoveryListEntry(DiscoveryItem("registered", SampleDiscovery, "registered", discoveredAt, DiscoverySource.TestMessage), DiscoveryStatus.Registered),
+            DiscoveryListEntry(DiscoveryItem("archived", SampleDiscovery, "archived", discoveredAt, DiscoverySource.TestMessage), DiscoveryStatus.Archived),
+        )
+
+        val todayCount = discoveriesForFilter(entries, DiscoveryFilter.New).size
+        val openedList = discoveriesForFilter(entries, DiscoveryFilter.New)
+        assertEquals(1, todayCount)
+        assertEquals(listOf("new"), openedList.map { it.item.id })
+        assertTrue(discoveriesForFilter(emptyList(), DiscoveryFilter.New).isEmpty())
+    }
+
+    @Test
+    fun reminderSettingsPersistByScheduleAndLegacyEntriesStayDisabled() {
+        val preferences = archivePreferences(mutableMapOf())
+        val store = DiscoveryStore(preferences)
+        assertTrue(store.schedules().all { it.reminder == null })
+        val manual = store.addManualSchedule(SampleDiscovery)
+        val discoveredId = "qa-discovery"
+        store.register(discoveredId, SampleDiscovery, ReminderOption.OneHour)
+        val reopened = DiscoveryStore(preferences)
+        val before = reopened.schedules().associateBy { it.id }
+        assertEquals(ReminderOption.TenMinutes, before.getValue(manual.id).reminder?.option)
+        assertEquals(ReminderOption.OneHour, before.getValue(discoveredId).reminder?.option)
+        val revision = checkNotNull(before.getValue(manual.id).reminder).revision
+        assertTrue(reopened.consumeReminder(manual.id, revision))
+        assertFalse(DiscoveryStore(preferences).consumeReminder(manual.id, revision))
+        assertTrue(reopened.updateSchedule(manual.id, SampleDiscovery.copy(title = "제목 변경")))
+        assertEquals(revision, reopened.schedules().first { it.id == manual.id }.reminder?.revision)
+        assertTrue(reopened.updateSchedule(manual.id, SampleDiscovery.copy(time = SampleDiscovery.time.plusHours(1))))
+        assertFalse(reopened.consumeReminder(manual.id, revision))
+        assertTrue(reopened.updateSchedule(manual.id, SampleDiscovery, ReminderOption.None))
+        assertEquals(null, reopened.schedules().first { it.id == manual.id }.reminder)
+        assertTrue(reopened.deleteSchedule(discoveredId))
+        assertFalse(reopened.consumeReminder(discoveredId, checkNotNull(before.getValue(discoveredId).reminder).revision))
+    }
+
+    @Test
+    fun discoveryCallbackRunsOnlyForNewSavedItems() {
+        val preferences = archivePreferences(mutableMapOf())
+        val added = mutableListOf<DiscoveryItem>()
+        val now = LocalDateTime.of(2026, 11, 24, 12, 0)
+        val store = DiscoveryStore(preferences, onDiscoveryAdded = { added.add(it) })
+        val sms = "내일 학교에서 회의"
+        val test = "11월 25일 오후 3시 팀 회의"
+
+        assertTrue(store.addSmsNotification("팀원", sms, now))
+        assertTrue(store.addTestMessage(test, test, SampleDiscovery, now))
+        val smsItem = store.smsMessages().single()
+        val testItem = store.testMessages().single()
+        assertEquals(listOf(smsItem.id, testItem.id), added.map { it.id })
+        assertEquals(null, added.first().details.time)
+
+        val reopened = DiscoveryStore(preferences, onDiscoveryAdded = { added.add(it) })
+        assertFalse(reopened.addSmsNotification("팀원", sms, now.plusDays(1)))
+        assertFalse(reopened.addTestMessage(test, test, SampleDiscovery, now.plusDays(1)))
+        assertTrue(reopened.updateDiscovery(smsItem.id, SampleDiscovery))
+        reopened.archive(smsItem.id)
+        reopened.restore(smsItem.id)
+        reopened.register(smsItem.id, SampleDiscovery)
+        reopened.restoreTestDiscovery()
+        assertEquals(2, added.size)
+    }
+
     @Test
     fun upcomingIncludesOnlyFutureStartsFromBothSourcesInDateAndTimeOrder() {
         val preferences = archivePreferences(mutableMapOf())
@@ -425,10 +494,10 @@ class DiscoveryStoreTest {
                                 pending[arguments[0] as String] = arguments[1]
                             }
                             "remove" -> editor.also { pending.remove(arguments[0]) }
-                            "apply" -> {
+                            "apply", "commit" -> {
                                 values.clear()
                                 values.putAll(pending)
-                                null
+                                if (operation.name == "commit") true else null
                             }
                             else -> error("Unexpected preference edit: ${operation.name}")
                         }

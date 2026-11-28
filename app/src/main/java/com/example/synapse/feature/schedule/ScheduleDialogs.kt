@@ -156,7 +156,7 @@ internal fun ScheduleDiscardDialog(onKeepEditing: () -> Unit, onDiscard: () -> U
 }
 
 @Composable
-private fun ScheduleDialog(
+internal fun ScheduleDialog(
     title: String,
     onDismiss: () -> Unit,
     confirmLabel: String,

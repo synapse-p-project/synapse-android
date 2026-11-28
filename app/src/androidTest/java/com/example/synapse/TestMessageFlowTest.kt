@@ -2,11 +2,16 @@ package com.example.synapse
 
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -18,6 +23,12 @@ import org.junit.runner.RunWith
 class TestMessageFlowTest {
     @get:Rule
     val compose = createAndroidComposeRule<MainActivity>()
+
+    @Test
+    fun todayDiscoveryCountOpensTheNewFilter() {
+        compose.onNode(hasText("개 확인", substring = true)).performClick()
+        compose.onAllNodesWithText("새로운 발견", substring = true).onFirst().assertIsSelected()
+    }
 
     @Test
     fun addsReviewedMessageAndRegistersItsSchedule() {
@@ -41,7 +52,7 @@ class TestMessageFlowTest {
         compose.onNodeWithText("일정 등록").performClick()
         compose.onNodeWithText("일정에 등록하기").performClick()
         compose.onNodeWithText("캘린더").assertIsDisplayed()
-        compose.onNodeWithText(revisedTitle).performClick()
+        compose.onNodeWithText(revisedTitle).performScrollTo().performClick()
         compose.onNodeWithText("일정 상세").assertIsDisplayed()
         compose.onNodeWithText("학교 도서관").assertIsDisplayed()
         compose.onNodeWithText("오후 3:00").assertIsDisplayed()

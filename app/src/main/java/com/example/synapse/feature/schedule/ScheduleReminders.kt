@@ -1,0 +1,157 @@
+package com.example.synapse.feature.schedule
+
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import com.example.synapse.R
+import com.example.synapse.feature.discovery.DiscoveryStore
+import com.example.synapse.feature.discovery.DiscoveryTimeLabel
+import com.example.synapse.feature.settings.AppNotificationStatus
+import com.example.synapse.feature.settings.NotificationDestination
+import com.example.synapse.feature.settings.ScheduleChannelId
+import com.example.synapse.feature.settings.SettingsPreferences
+import com.example.synapse.feature.settings.appNotificationStatus
+import com.example.synapse.feature.settings.registerScheduleNotificationChannel
+import java.time.ZoneId
+
+private const val FireReminder = "com.example.synapse.FIRE_SCHEDULE_REMINDER"
+private const val Revision = "revision"
+private const val TriggerMillis = "trigger_millis"
+
+internal fun canScheduleExactReminders(context: Context): Boolean =
+    Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+        context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
+
+internal enum class ReminderReservation { Disabled, Past, Exact, Inexact, Failed }
+
+internal class ScheduleReminders(private val context: Context) {
+    private val alarms = context.getSystemService(AlarmManager::class.java)
+    private val notifications = context.getSystemService(NotificationManager::class.java)
+    private val store = DiscoveryStore(context)
+
+    private fun alarmIntent(id: String) = Intent(context, ScheduleReminderReceiver::class.java).apply {
+        action = FireReminder
+        data = Uri.Builder().scheme("synapse").authority("schedule-alarm").appendPath(id).build()
+    }
+
+    private fun cancelAlarm(id: String) {
+        PendingIntent.getBroadcast(context, 0, alarmIntent(id), PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE)
+            ?.let {
+                alarms.cancel(it)
+                it.cancel()
+            }
+    }
+
+    fun cancel(id: String) {
+        cancelAlarm(id)
+        notifications.cancel("schedule/$id", 0)
+    }
+
+    fun replace(entry: ScheduleEntry): ReminderReservation {
+        return try {
+            cancel(entry.id)
+            reserve(entry)
+        } catch (error: RuntimeException) {
+            Log.w("ScheduleReminders", "Unable to update schedule reminder", error)
+            ReminderReservation.Failed
+        }
+    }
+
+    fun restore(cancelPast: Boolean = false) {
+        val schedules = store.schedules()
+        if (!SettingsPreferences(context).scheduleRemindersEnabled()) {
+            schedules.forEach { cancel(it.id) }
+            return
+        }
+        schedules.forEach { entry ->
+            if (entry.reminder != null) {
+                try {
+                    val result = reserve(entry)
+                    if (cancelPast && result == ReminderReservation.Past) cancelAlarm(entry.id)
+                } catch (error: RuntimeException) {
+                    Log.w("ScheduleReminders", "Unable to restore schedule reminder", error)
+                }
+            }
+        }
+    }
+
+    private fun reserve(entry: ScheduleEntry): ReminderReservation {
+        if (!SettingsPreferences(context).scheduleRemindersEnabled()) return ReminderReservation.Disabled
+        val reminder = entry.reminder ?: return ReminderReservation.Disabled
+        val trigger = reminder.option.trigger(entry.event, ZoneId.systemDefault())?.toEpochMilli()
+            ?: return ReminderReservation.Disabled
+        if (trigger <= System.currentTimeMillis()) return ReminderReservation.Past
+        if (store.reminderDelivered(entry.id, reminder.revision)) return ReminderReservation.Disabled
+        val intent = alarmIntent(entry.id).putExtra(Revision, reminder.revision).putExtra(TriggerMillis, trigger)
+        val pending = PendingIntent.getBroadcast(
+            context, 0, intent, PendingIntent.FLAG_CANCEL_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        if (canScheduleExactReminders(context)) {
+            try {
+                alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pending)
+                return ReminderReservation.Exact
+            } catch (_: SecurityException) {
+                // Special access can be revoked after the capability check.
+            }
+        }
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, trigger, pending)
+        return ReminderReservation.Inexact
+    }
+
+    fun deliver(intent: Intent) {
+        if (!SettingsPreferences(context).scheduleRemindersEnabled()) return
+        val id = intent.data?.lastPathSegment ?: return
+        val entry = store.schedules().firstOrNull { it.id == id } ?: return
+        val reminder = entry.reminder ?: return
+        val revision = intent.getStringExtra(Revision)
+        if (revision != reminder.revision) return
+        val trigger = reminder.option.trigger(entry.event, ZoneId.systemDefault())?.toEpochMilli() ?: return
+        val now = System.currentTimeMillis()
+        if (trigger != intent.getLongExtra(TriggerMillis, Long.MIN_VALUE) || trigger > now) return
+        if (!store.consumeReminder(id, reminder.revision)) return
+        registerScheduleNotificationChannel(context)
+        if (appNotificationStatus(context, ScheduleChannelId) != AppNotificationStatus.Allowed) return
+        val event = entry.event
+        val body = listOfNotNull(
+            event.title, event.date.toString(), event.time.format(DiscoveryTimeLabel), event.place.takeIf { it.isNotBlank() },
+        ).joinToString(" · ")
+        val target = PendingIntent.getActivity(
+            context, 0, NotificationDestination.Schedule.makeIntent(context, id), PendingIntent.FLAG_IMMUTABLE,
+        )
+        val notification = NotificationCompat.Builder(context, ScheduleChannelId)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle(reminder.option.notificationTitle(now - trigger))
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setContentIntent(target)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .build()
+        try {
+            notifications.notify("schedule/$id", 0, notification)
+        } catch (error: SecurityException) {
+            Log.w("ScheduleReminders", "Unable to publish schedule reminder", error)
+        }
+    }
+}
+
+class ScheduleReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val reminders = ScheduleReminders(context)
+        when (intent.action) {
+            FireReminder -> reminders.deliver(intent)
+            Intent.ACTION_BOOT_COMPLETED, AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ->
+                reminders.restore()
+            Intent.ACTION_TIME_CHANGED, Intent.ACTION_DATE_CHANGED, Intent.ACTION_TIMEZONE_CHANGED ->
+                reminders.restore(cancelPast = true)
+        }
+    }
+}

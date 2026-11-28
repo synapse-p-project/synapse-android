@@ -242,6 +242,12 @@ private fun TimelineRow(entry: ScheduleEntry, isFirst: Boolean, isLast: Boolean,
 // Original icon paths from the first SVG frame; text and cards remain Compose components.
 private data class IconOutline(val x: Float, val y: Float, val viewport: Float, val paths: List<Pair<String, Float>>)
 private val iconOutlines = mapOf(
+    "bell" to IconOutline(0f, 0f, 24f, listOf(
+        "M5 17H19L17 14V10A5 5 0 0 0 7 10V14ZM10 20C10.5 21.4 13.5 21.4 14 20" to 1.8f,
+    )),
+    "check" to IconOutline(0f, 0f, 24f, listOf(
+        "M5 12L10 17L19 8" to 2f,
+    )),
     "chevron" to IconOutline(295.438f, 343.996f, 8.64f, listOf(
         "M298.498 345.798L301.017 348.316L298.498 350.835" to 0.923472f,
     )),

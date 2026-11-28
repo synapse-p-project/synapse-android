@@ -42,7 +42,7 @@ internal fun SmsNotificationSettingsScreen(onBack: () -> Unit) {
 
     val smsAccent = synapseColor(Color(0xFF2E9E8A), Color(0xFF63C8B6))
     val smsBackground = synapseColor(Color(0xFFE4F5F1), Color(0xFF193B36))
-    DiscoveryPage("메시지 연결", onBack) {
+    DiscoveryPage("SMS 연결", onBack) {
         Text(
             "메시지에서 일정을 발견하려면",
             style = SettingsTextStyle,

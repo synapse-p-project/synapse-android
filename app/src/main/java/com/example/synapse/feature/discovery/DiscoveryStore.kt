@@ -2,8 +2,12 @@ package com.example.synapse.feature.discovery
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.synapse.feature.settings.publishDiscoveryNotification
+import com.example.synapse.feature.settings.publishDiscoveryRegistrationNotification
 import com.example.synapse.feature.schedule.SampleSchedules
 import com.example.synapse.feature.schedule.ScheduleEntry
+import com.example.synapse.feature.schedule.ReminderOption
+import com.example.synapse.feature.schedule.ScheduleReminder
 import java.security.MessageDigest
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -114,10 +118,14 @@ internal val DiscoveryTimeLabel = DateTimeFormatter.ofPattern("a h:mm", Locale.K
 internal class DiscoveryStore(
     private val preferences: SharedPreferences,
     private val smsPreferences: SharedPreferences = preferences,
+    private val onDiscoveryAdded: (DiscoveryItem) -> Unit = {},
+    private val onRegistrationAdded: (String, DiscoveredEvent) -> Unit = { _, _ -> },
 ) {
     constructor(context: Context) : this(
         context.getSharedPreferences("discovery", Context.MODE_PRIVATE),
         context.getSharedPreferences(SmsPreferencesName, Context.MODE_PRIVATE),
+        { item -> publishDiscoveryNotification(context.applicationContext, item) },
+        { id, event -> publishDiscoveryRegistrationNotification(context.applicationContext, id, event) },
     )
 
     fun smsMessages(): List<DiscoveryItem> = synchronized(smsPreferences) {
@@ -173,6 +181,7 @@ internal class DiscoveryStore(
                 draft.time?.let { putString("sms/$id/time", it.toString()) }
             }
             .apply()
+        onDiscoveryAdded(DiscoveryItem(id, null, body, discoveredAt, DiscoverySource.Sms, smsDraft = draft))
         true
     }
 
@@ -217,6 +226,7 @@ internal class DiscoveryStore(
                 }
                 .putString("$key/discovered-at", discoveredAt.toString())
                 .apply()
+            onDiscoveryAdded(DiscoveryItem(id, event, original, discoveredAt, DiscoverySource.TestMessage))
             true
         }
 
@@ -282,24 +292,31 @@ internal class DiscoveryStore(
         registrations.toMap()
     }
 
-    fun register(discoveryId: String, event: DiscoveredEvent): DiscoveredEvent = synchronized(preferences) {
+    fun register(
+        discoveryId: String, event: DiscoveredEvent, reminder: ReminderOption = ReminderOption.TenMinutes,
+    ): DiscoveredEvent = synchronized(preferences) {
         val id = canonicalDiscoveryId(discoveryId)
         registeredEvents()[id]?.let { return@synchronized it }
         val ids = preferences.getStringSet(RegistrationIdsKey, emptySet()).orEmpty() + id
         preferences.edit()
             .putStringSet(RegistrationIdsKey, ids)
             .putEvent(registrationKey(id), event)
+            .putReminder(id, reminder)
             .apply()
+        onRegistrationAdded(id, event)
         event
     }
 
-    fun addManualSchedule(event: DiscoveredEvent): ScheduleEntry = synchronized(preferences) {
+    fun addManualSchedule(
+        event: DiscoveredEvent, reminder: ReminderOption = ReminderOption.TenMinutes,
+    ): ScheduleEntry = synchronized(preferences) {
         val id = "manual-${UUID.randomUUID()}"
         preferences.edit()
             .putStringSet(ManualScheduleIdsKey, manualScheduleIds() + id)
             .putEvent(manualScheduleKey(id), event)
+            .putReminder(id, reminder)
             .apply()
-        ScheduleEntry(id, event)
+        ScheduleEntry(id, event, reminder = readReminder(id))
     }
 
     fun schedules(): List<ScheduleEntry> = synchronized(preferences) {
@@ -316,12 +333,15 @@ internal class DiscoveryStore(
         val manual = manualScheduleIds().mapNotNull { id ->
             readEvent(manualScheduleKey(id))?.let { ScheduleEntry(id, it) }
         }
-        seeds + registrations.map { (id, event) -> ScheduleEntry(id, event, "AI 발견") } + manual
+        (seeds + registrations.map { (id, event) -> ScheduleEntry(id, event, "AI 발견") } + manual)
+            .map { it.copy(reminder = readReminder(it.id)) }
     }
 
-    fun updateSchedule(scheduleId: String, event: DiscoveredEvent): Boolean = synchronized(preferences) {
+    fun updateSchedule(
+        scheduleId: String, event: DiscoveredEvent, reminder: ReminderOption? = null,
+    ): Boolean = synchronized(preferences) {
         val id = canonicalDiscoveryId(scheduleId)
-        if (schedules().none { it.id == id }) return@synchronized false
+        val previous = schedules().firstOrNull { it.id == id } ?: return@synchronized false
         val editor = preferences.edit()
         if (id in registeredEvents()) {
             val ids = preferences.getStringSet(RegistrationIdsKey, emptySet()).orEmpty()
@@ -334,6 +354,10 @@ internal class DiscoveryStore(
         } else {
             editor.putEvent(seedKey(id), event)
         }
+        val option = reminder ?: previous.reminder?.option ?: ReminderOption.None
+        if (option != (previous.reminder?.option ?: ReminderOption.None) ||
+            (previous.reminder != null && (event.date != previous.event.date || event.time != previous.event.time))
+        ) editor.putReminder(id, option)
         editor.apply()
         true
     }
@@ -360,9 +384,35 @@ internal class DiscoveryStore(
             editor.putStringSet(ManualScheduleIdsKey, manualIds - id)
                 .removeEvent(manualScheduleKey(id))
         }
-        editor.apply()
+        editor.putReminder(id, ReminderOption.None).apply()
         true
     }
+
+    fun reminderDelivered(id: String, revision: String): Boolean =
+        preferences.getString("reminder/$id/delivered", null) == revision
+
+    fun consumeReminder(id: String, revision: String): Boolean = synchronized(preferences) {
+        if (readReminder(id)?.revision != revision || reminderDelivered(id, revision)) return@synchronized false
+        preferences.edit().putString("reminder/$id/delivered", revision).commit()
+    }
+
+    private fun readReminder(id: String): ScheduleReminder? {
+        val value = preferences.getString("reminder/$id/option", null) ?: return null
+        val option = ReminderOption.entries.firstOrNull { it.name == value && it != ReminderOption.None } ?: return null
+        val revision = preferences.getString("reminder/$id/revision", null) ?: return null
+        return ScheduleReminder(option, revision)
+    }
+
+    private fun SharedPreferences.Editor.putReminder(id: String, option: ReminderOption): SharedPreferences.Editor =
+        remove("reminder/$id/delivered").apply {
+            if (option == ReminderOption.None) {
+                remove("reminder/$id/option")
+                remove("reminder/$id/revision")
+            } else {
+                putString("reminder/$id/option", option.name)
+                putString("reminder/$id/revision", UUID.randomUUID().toString())
+            }
+        }
 
     private fun SharedPreferences.Editor.putEvent(key: String, event: DiscoveredEvent): SharedPreferences.Editor =
         putString("$key/title", event.title)

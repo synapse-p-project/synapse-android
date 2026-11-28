@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -30,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.synapse.feature.today.LineIcon
+import com.example.synapse.feature.auth.DebugAuthEntry
 
 private val Ink: Color
     @Composable get() = MaterialTheme.colorScheme.onSurface
@@ -38,8 +40,8 @@ private val Chevron: Color
 
 private data class SettingsItem(val label: String, val icon: SettingsIcon, val value: String? = null)
 
-// The settings icons share the same horizontal center and scale in total.svg.
-private enum class SettingsIcon(val centerY: Float, vararg val paths: String) {
+// Existing paths use coordinates from total.svg. Account icons use a local viewport at the same scale.
+internal enum class SettingsIcon(val centerX: Float, val centerY: Float, vararg val paths: String) {
     Bell(1661.06f,
         "M1027.08 1666.01C1027.08 1666.36 1027.22 1666.69 1027.47 1666.94C1027.72 1667.19 1028.05 1667.33 1028.4 1667.33C1028.75 1667.33 1029.09 1667.19 1029.34 1666.94C1029.58 1666.69 1029.72 1666.36 1029.72 1666.01M1024.44 1658.74C1024.44 1657.69 1024.86 1656.68 1025.6 1655.94C1026.34 1655.2 1027.35 1654.78 1028.4 1654.78C1029.45 1654.78 1030.46 1655.2 1031.2 1655.94C1031.95 1656.68 1032.36 1657.69 1032.36 1658.74C1032.36 1662.7 1033.68 1663.36 1033.68 1663.36H1023.12C1023.12 1663.36 1024.44 1662.7 1024.44 1658.74Z",
     ),
@@ -64,6 +66,31 @@ private enum class SettingsIcon(val centerY: Float, vararg val paths: String) {
         "M1034.34 1934.32C1034.34 1937.61 1031.68 1940.27 1028.4 1940.27C1025.12 1940.27 1022.46 1937.61 1022.46 1934.32C1022.46 1931.04 1025.12 1928.38 1028.4 1928.38C1031.68 1928.38 1034.34 1931.04 1034.34 1934.32Z",
         "M1028.4 1933.66V1936.96M1028.4 1931.68V1931.69",
     ),
+    User(
+        "M7.92 7.3A2.35 2.35 0 1 0 7.92 2.6A2.35 2.35 0 1 0 7.92 7.3Z",
+        "M2.7 13.2V12.75A3.3 3.3 0 0 1 6 9.45H9.84A3.3 3.3 0 0 1 13.14 12.75V13.2",
+    ),
+    Mail(
+        "M3.3 3.8H12.54A1.5 1.5 0 0 1 14.04 5.3V10.54A1.5 1.5 0 0 1 12.54 12.04H3.3A1.5 1.5 0 0 1 1.8 10.54V5.3A1.5 1.5 0 0 1 3.3 3.8Z",
+        "M2.1 4.8L7.92 8.75L13.74 4.8",
+    ),
+    Lock(
+        "M4.4 6.6V5.4A3.52 3.52 0 0 1 11.44 5.4V6.6",
+        "M3.95 6.6H11.89A1.4 1.4 0 0 1 13.29 8V12.5A1.4 1.4 0 0 1 11.89 13.9H3.95A1.4 1.4 0 0 1 2.55 12.5V8A1.4 1.4 0 0 1 3.95 6.6ZM7.92 9.45V11.15",
+    ),
+    Logout(
+        "M7 2.2H3.7A1.5 1.5 0 0 0 2.2 3.7V12.14A1.5 1.5 0 0 0 3.7 13.64H7",
+        "M6 7.92H13.7M10.9 5.12L13.7 7.92L10.9 10.72",
+    ),
+    UserRemove(
+        "M5.8 7.3A2.35 2.35 0 1 0 5.8 2.6A2.35 2.35 0 1 0 5.8 7.3Z",
+        "M1.65 13.2V12.75A3.3 3.3 0 0 1 4.95 9.45H6.65A3.3 3.3 0 0 1 9.95 12.75V13.2",
+        "M10.55 6.1L14.05 9.6M14.05 6.1L10.55 9.6",
+    ),
+    ;
+
+    constructor(centerY: Float, vararg paths: String) : this(1028.4f, centerY, *paths)
+    constructor(vararg paths: String) : this(7.92f, 7.92f, *paths)
 }
 
 private val ServiceSettings = listOf(
@@ -84,6 +111,9 @@ internal fun SettingsScreen(
     bottomBar: @Composable () -> Unit,
     onNotifications: () -> Unit,
     onMessageConnection: () -> Unit,
+    onDiscoveryNotifications: () -> Unit,
+    onCustomerInquiry: () -> Unit,
+    onPrivacyPolicy: () -> Unit,
     theme: ThemePreference,
     onThemeChange: (ThemePreference) -> Unit,
 ) {
@@ -101,27 +131,12 @@ internal fun SettingsScreen(
         ) {
             Text("설정", Modifier.padding(bottom = 12.dp), style = SettingsTextStyle,
                 color = Ink, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
-            SettingsPanel {
-                Row(
-                    Modifier.fillMaxWidth()
-                        .clickable(role = Role.Button) { dialog = SettingsDialog.Account }
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    AccountAvatar(52.dp)
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("김지우", style = SettingsTextStyle, color = Ink, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
-                        Text("kimjiwoo2024@naver.com", style = SettingsTextStyle, color = SettingsMuted, fontSize = 12.sp, lineHeight = 18.sp)
-                    }
-                    LineIcon("chevron", Chevron, Modifier.size(12.dp))
-                }
-            }
+            SettingsAccountCard("김지우", "kimjiwoo2024@naver.com", "지") { dialog = SettingsDialog.Account }
             SettingsGroup("서비스 설정", ServiceSettings) { icon ->
                 when (icon) {
                     SettingsIcon.Bell -> onNotifications
                     SettingsIcon.Link -> onMessageConnection
-                    SettingsIcon.Spark -> ({ dialog = SettingsDialog.DiscoveryNotifications })
+                    SettingsIcon.Spark -> onDiscoveryNotifications
                     SettingsIcon.Moon -> ({ dialog = SettingsDialog.Theme })
                     else -> null
                 }
@@ -130,11 +145,12 @@ internal fun SettingsScreen(
                 if (it.icon == SettingsIcon.Info) it.copy(value = version ?: "—") else it
             }) { icon ->
                 when (icon) {
-                    SettingsIcon.Help -> ({ dialog = SettingsDialog.Support })
-                    SettingsIcon.Shield -> ({ dialog = SettingsDialog.Privacy })
+                    SettingsIcon.Help -> onCustomerInquiry
+                    SettingsIcon.Shield -> onPrivacyPolicy
                     else -> null
                 }
             }
+            DebugAuthEntry(theme)
         }
     }
     val activeDialog = dialog ?: return
@@ -190,17 +206,32 @@ internal fun SettingsScreen(
 }
 
 @Composable
-private fun AccountAvatar(size: androidx.compose.ui.unit.Dp) {
+internal fun SettingsAccountCard(name: String, detail: String, initial: String, onClick: () -> Unit) {
+    SettingsPanel {
+        Row(
+            Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AccountAvatar(52.dp, initial)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(name, style = SettingsTextStyle, color = Ink, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
+                Text(detail, style = SettingsTextStyle, color = SettingsMuted, fontSize = 12.sp, lineHeight = 18.sp)
+            }
+            LineIcon("chevron", Chevron, Modifier.size(12.dp))
+        }
+    }
+}
+
+@Composable
+internal fun AccountAvatar(size: androidx.compose.ui.unit.Dp, initial: String = "지") {
     Box(Modifier.size(size).background(SettingsLavender, CircleShape), contentAlignment = Alignment.Center) {
-        Text("지", style = SettingsTextStyle, color = SettingsAccent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+        Text(initial, style = SettingsTextStyle, color = SettingsAccent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }
 }
 
 private enum class SettingsDialog(val title: String, val icon: SettingsIcon, val message: String = "") {
     Account("사용자 계정", SettingsIcon.Info, "카드에 표시된 이름과 이메일은 디자인 예시입니다. 계정 연결은 준비 중입니다."),
-    DiscoveryNotifications("AI 발견 알림", SettingsIcon.Spark, "새로운 발견은 앱의 AI 발견 목록에서 확인할 수 있습니다. 푸시 알림은 준비 중입니다."),
-    Support("고객 문의", SettingsIcon.Help, "공식 고객 문의 채널은 준비 중입니다."),
-    Privacy("개인정보 처리 안내", SettingsIcon.Shield, "발견 정보와 일정은 앱 저장소에 저장됩니다. SMS 알림 분석은 사용자가 알림 접근을 허용한 경우에만 기기에서 실행되며, SMS 알림 원문은 분석을 위해 외부 서버로 전송되지 않습니다."),
     Theme("테마", SettingsIcon.Moon),
 }
 
@@ -238,15 +269,14 @@ private fun SettingsGroup(title: String, items: List<SettingsItem>, actionFor: (
 }
 
 @Composable
-private fun SettingsLineIcon(icon: SettingsIcon) {
+internal fun SettingsLineIcon(icon: SettingsIcon, accent: Color = SettingsAccent) {
     val paths = remember(icon) { icon.paths.map { PathParser().parsePathString(it).toPath() } }
-    val accent = SettingsAccent
     Canvas(Modifier.size(24.dp)) {
         val iconScale = size.minDimension / 15.84f
         withTransform({
             translate(center.x, center.y)
             scale(iconScale, iconScale, pivot = Offset.Zero)
-            translate(-1028.4f, -icon.centerY)
+            translate(-icon.centerX, -icon.centerY)
         }) {
             paths.forEach { path ->
                 drawPath(path, accent, style = Stroke(1.25446f, cap = StrokeCap.Round, join = StrokeJoin.Round))

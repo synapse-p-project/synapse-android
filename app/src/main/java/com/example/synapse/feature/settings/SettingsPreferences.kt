@@ -1,6 +1,18 @@
 package com.example.synapse.feature.settings
 
 import android.content.Context
+import com.example.synapse.feature.discovery.DiscoverySource
+
+internal fun shouldPublishDiscoveryAlert(
+    source: DiscoverySource,
+    discoveriesEnabled: Boolean,
+    smsEnabled: Boolean,
+    kakaoEnabled: Boolean,
+): Boolean = discoveriesEnabled && when (source) {
+    DiscoverySource.Sms -> smsEnabled
+    DiscoverySource.KakaoTalk -> kakaoEnabled
+    else -> true
+}
 
 internal enum class ThemePreference(val key: String, val label: String) {
     Light("light", "라이트"),
@@ -22,6 +34,44 @@ internal class SettingsPreferences(context: Context) {
     private val preferences = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
 
     fun theme(): ThemePreference = ThemePreference.fromKey(preferences.getString("theme", null))
+
+    fun discoveryNotificationsEnabled(): Boolean = preferences.getBoolean("discovery_notifications", true)
+
+    fun saveDiscoveryNotificationsEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean("discovery_notifications", enabled).apply()
+    }
+
+    fun discoveryRegistrationNotificationsEnabled(): Boolean =
+        preferences.getBoolean("discovery_registration_notifications", true)
+
+    fun saveDiscoveryRegistrationNotificationsEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean("discovery_registration_notifications", enabled).apply()
+    }
+
+    fun discoveryNotificationPreviewEnabled(): Boolean =
+        preferences.getBoolean("discovery_notification_preview", false)
+
+    fun saveDiscoveryNotificationPreviewEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean("discovery_notification_preview", enabled).apply()
+    }
+
+    fun scheduleRemindersEnabled(): Boolean = preferences.getBoolean("schedule_reminders_enabled", true)
+
+    fun saveScheduleRemindersEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean("schedule_reminders_enabled", enabled).apply()
+    }
+
+    fun smsDiscoveryNotificationsEnabled(): Boolean = preferences.getBoolean("sms_discovery_notifications", true)
+
+    fun saveSmsDiscoveryNotificationsEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean("sms_discovery_notifications", enabled).apply()
+    }
+
+    fun kakaoDiscoveryNotificationsEnabled(): Boolean = preferences.getBoolean("kakao_discovery_notifications", true)
+
+    fun saveKakaoDiscoveryNotificationsEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean("kakao_discovery_notifications", enabled).apply()
+    }
 
     fun saveTheme(theme: ThemePreference) {
         preferences.edit().putString("theme", theme.key).apply()

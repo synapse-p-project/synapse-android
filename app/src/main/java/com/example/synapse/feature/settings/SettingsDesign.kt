@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -23,6 +24,9 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -46,6 +50,34 @@ internal val SettingsLavender: Color
     @Composable get() = synapseColor(Color(0xFFEEF0FF), Color(0xFF282D4B))
 internal val SettingsOutline: Color
     @Composable get() = synapseColor(Color(0xFFE6E9F6), Color(0xFF373C55))
+
+@Composable
+internal fun SettingsFieldLabel(label: String, required: Boolean) {
+    val colors = MaterialTheme.colorScheme
+    Text(buildAnnotatedString {
+        append(label)
+        if (required) withStyle(SpanStyle(color = colors.error)) { append(" *") }
+    }, style = SettingsTextStyle, color = colors.onSurface,
+        fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+internal fun settingsFieldColors() = OutlinedTextFieldDefaults.colors(
+    focusedBorderColor = SettingsAccent,
+    unfocusedBorderColor = SettingsOutline,
+    errorBorderColor = MaterialTheme.colorScheme.error,
+    focusedContainerColor = MaterialTheme.colorScheme.surface,
+    unfocusedContainerColor = MaterialTheme.colorScheme.surface,
+    errorContainerColor = MaterialTheme.colorScheme.surface,
+)
+
+@Composable
+internal fun SettingsSuccessBadge() {
+    Box(Modifier.size(76.dp).background(Color(0xFFE4F5F1), CircleShape), contentAlignment = Alignment.Center) {
+        LineIcon("check", Color(0xFF269B7D), Modifier.size(38.dp))
+    }
+}
+
 @Composable
 internal fun SettingsPanel(
     modifier: Modifier = Modifier.fillMaxWidth(),

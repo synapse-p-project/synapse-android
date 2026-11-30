@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.synapse.feature.auth.accountStorageName
 import com.example.synapse.feature.discovery.DiscoveredEvent
 import com.example.synapse.feature.discovery.DiscoveryItem
 import com.example.synapse.feature.discovery.DiscoverySource
@@ -27,26 +28,29 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class DiscoveryAlertPreferencesTest {
+    @get:Rule val auth = SignedInTestAccount()
+
     @Test
     fun newScheduleRegistrationPostsOnceAndUsesSafePublicPreview() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val settings = SettingsPreferences(context)
+        val settings = SettingsPreferences(context, auth.id)
         val oldRegistration = settings.discoveryRegistrationNotificationsEnabled()
         val oldPreview = settings.discoveryNotificationPreviewEnabled()
         val manager = context.getSystemService(NotificationManager::class.java)
         val id = "qa-registration-${UUID.randomUUID()}"
         val event = DiscoveredEvent("QA 검증 일정", LocalDate.now().plusDays(1), LocalTime.of(14, 0), "QA 장소")
-        val store = DiscoveryStore(context)
+        val store = DiscoveryStore(context, auth.id)
         try {
             settings.saveDiscoveryRegistrationNotificationsEnabled(true)
             settings.saveDiscoveryNotificationPreviewEnabled(false)
             store.register(id, event, ReminderOption.None)
-            val first = manager.activeNotifications.firstOrNull { it.tag == "registered/$id" }
+            val first = manager.activeNotifications.firstOrNull { it.tag == "${auth.id}/registered/$id" }
             assertNotNull("등록 성공 알림이 게시되어야 해요", first)
             assertTrue(first!!.notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("QA 검증 일정"))
             val publicText = first.notification.publicVersion?.extras?.getCharSequence(Notification.EXTRA_TEXT).toString()
@@ -55,14 +59,14 @@ class DiscoveryAlertPreferencesTest {
             val postedAt = first.postTime
 
             store.register(id, event.copy(title = "수정한 QA 일정"), ReminderOption.None)
-            val afterDuplicate = manager.activeNotifications.firstOrNull { it.tag == "registered/$id" }
+            val afterDuplicate = manager.activeNotifications.firstOrNull { it.tag == "${auth.id}/registered/$id" }
             assertEquals(postedAt, afterDuplicate?.postTime)
             assertEquals(event, store.registeredEvents()[id])
         } finally {
-            manager.cancel("registered/$id", 0)
-            ScheduleReminders(context).cancel(id)
+            manager.cancel("${auth.id}/registered/$id", 0)
+            ScheduleReminders(context, auth.id).cancel(id)
             store.deleteSchedule(id)
-            val preferences = context.getSharedPreferences("discovery", 0)
+            val preferences = context.getSharedPreferences(accountStorageName("discovery", auth.id), 0)
             preferences.edit().putStringSet("archived_ids", preferences.getStringSet("archived_ids", emptySet()).orEmpty() - id).commit()
             settings.saveDiscoveryRegistrationNotificationsEnabled(oldRegistration)
             settings.saveDiscoveryNotificationPreviewEnabled(oldPreview)
@@ -72,7 +76,7 @@ class DiscoveryAlertPreferencesTest {
     @Test
     fun smsAlertsRequireBothSwitchesAndUseRedactedLockScreenText() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val settings = SettingsPreferences(context)
+        val settings = SettingsPreferences(context, auth.id)
         val oldDiscoveries = settings.discoveryNotificationsEnabled()
         val oldSms = settings.smsDiscoveryNotificationsEnabled()
         val oldPreview = settings.discoveryNotificationPreviewEnabled()
@@ -90,12 +94,12 @@ class DiscoveryAlertPreferencesTest {
             settings.saveDiscoveryNotificationsEnabled(true)
             settings.saveSmsDiscoveryNotificationsEnabled(false)
             settings.saveDiscoveryNotificationPreviewEnabled(false)
-            publishDiscoveryNotification(context, item)
-            assertTrue(manager.activeNotifications.none { it.tag == id })
+            publishDiscoveryNotification(context, item, auth.id)
+            assertTrue(manager.activeNotifications.none { it.tag == "${auth.id}/$id" })
 
             settings.saveSmsDiscoveryNotificationsEnabled(true)
-            publishDiscoveryNotification(context, item)
-            val notification = manager.activeNotifications.firstOrNull { it.tag == id }?.notification
+            publishDiscoveryNotification(context, item, auth.id)
+            val notification = manager.activeNotifications.firstOrNull { it.tag == "${auth.id}/$id" }?.notification
             assertNotNull(notification)
             assertTrue(notification!!.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("QA 문자 일정"))
             val publicText = notification.publicVersion?.extras?.getCharSequence(Notification.EXTRA_TEXT).toString()
@@ -103,12 +107,12 @@ class DiscoveryAlertPreferencesTest {
             assertFalse(publicText.contains("QA 장소"))
 
             settings.saveDiscoveryNotificationPreviewEnabled(true)
-            publishDiscoveryNotification(context, item)
-            val previewEnabled = manager.activeNotifications.first { it.tag == id }.notification
+            publishDiscoveryNotification(context, item, auth.id)
+            val previewEnabled = manager.activeNotifications.first { it.tag == "${auth.id}/$id" }.notification
             assertEquals(Notification.VISIBILITY_PUBLIC, previewEnabled.visibility)
             assertTrue(previewEnabled.extras.getCharSequence(Notification.EXTRA_TEXT).toString().contains("QA 문자 일정"))
         } finally {
-            manager.cancel(id, 0)
+            manager.cancel("${auth.id}/$id", 0)
             settings.saveDiscoveryNotificationsEnabled(oldDiscoveries)
             settings.saveSmsDiscoveryNotificationsEnabled(oldSms)
             settings.saveDiscoveryNotificationPreviewEnabled(oldPreview)
@@ -118,10 +122,10 @@ class DiscoveryAlertPreferencesTest {
     @Test
     fun scheduleReminderMasterSwitchStopsAndResumesFutureReservations() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val settings = SettingsPreferences(context)
+        val settings = SettingsPreferences(context, auth.id)
         val original = settings.scheduleRemindersEnabled()
-        val reminders = ScheduleReminders(context)
-        val store = DiscoveryStore(context)
+        val reminders = ScheduleReminders(context, auth.id)
+        val store = DiscoveryStore(context, auth.id)
         val event = DiscoveredEvent("QA 리마인더", LocalDate.now().plusDays(2), LocalTime.of(14, 0), "")
         val entry = store.addManualSchedule(event, ReminderOption.TenMinutes)
         val id = entry.id
@@ -131,7 +135,7 @@ class DiscoveryAlertPreferencesTest {
                 0,
                 Intent(context, ScheduleReminderReceiver::class.java).apply {
                     action = "com.example.synapse.FIRE_SCHEDULE_REMINDER"
-                    data = Uri.Builder().scheme("synapse").authority("schedule-alarm").appendPath(id).build()
+                    data = Uri.Builder().scheme("synapse").authority("schedule-alarm").appendPath(auth.id).appendPath(id).build()
                 },
                 PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
             )
@@ -153,7 +157,7 @@ class DiscoveryAlertPreferencesTest {
         } finally {
             reminders.cancel(id)
             store.deleteSchedule(id)
-            val prefs = context.getSharedPreferences("discovery", 0)
+            val prefs = context.getSharedPreferences(accountStorageName("discovery", auth.id), 0)
             prefs.edit().putStringSet("archived_ids", prefs.getStringSet("archived_ids", emptySet()).orEmpty() - id).commit()
             settings.saveScheduleRemindersEnabled(original)
             if (original) reminders.restore()

@@ -4,25 +4,24 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 
 private enum class PublicRoute { Login, Register, Reset }
-private enum class AccountRoute { Settings, Profile, Name, Password, Withdraw }
+internal enum class AccountRoute { Profile, Name, Password, Withdraw }
 
 @Composable
-internal fun AuthNavigation(model: AuthViewModel) {
-    when (val session = model.state.session) {
+internal fun PublicAuthNavigation(model: AuthViewModel) {
+    when (model.state.session) {
         AuthSessionState.Checking -> AuthPage("로그인") {
             Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         }
-        is AuthSessionState.SignedIn -> key(session.user.id) {
-            AccountNavigation(model, session.user)
-        }
+        is AuthSessionState.SignedIn -> Unit
         else -> PublicNavigation(model)
     }
 }
@@ -56,39 +55,37 @@ private fun PublicNavigation(model: AuthViewModel) {
     }
 }
 
-@Composable
-private fun AccountNavigation(model: AuthViewModel, user: AuthUser) {
-    val nav = rememberNavController()
+internal fun NavGraphBuilder.accountDestinations(nav: NavHostController, model: AuthViewModel) {
     val closeForm: () -> Unit = {
         model.clearAccountForm()
         nav.popBackStack(AccountRoute.Profile.name, inclusive = false)
     }
-    NavHost(nav, startDestination = AccountRoute.Settings.name) {
-        composable(AccountRoute.Settings.name) {
-            AccountSettingsPreview(user) { nav.navigate(AccountRoute.Profile.name) { launchSingleTop = true } }
-        }
-        composable(AccountRoute.Profile.name) {
-            MyAccountScreen(
-                model, user,
-                onBack = { nav.popBackStack() },
-                onName = {
-                    model.beginNameChange()
-                    nav.navigate(AccountRoute.Name.name) { launchSingleTop = true }
-                },
-                onPassword = {
-                    model.clearAccountForm()
-                    nav.navigate(AccountRoute.Password.name) { launchSingleTop = true }
-                },
-                onWithdraw = {
-                    model.clearAccountForm()
-                    nav.navigate(AccountRoute.Withdraw.name) { launchSingleTop = true }
-                },
-            )
-        }
-        composable(AccountRoute.Name.name) { NameChangeScreen(model, user, closeForm) }
-        composable(AccountRoute.Password.name) {
-            if (user.method == AuthMethod.Email) PasswordChangeScreen(model, closeForm)
-        }
-        composable(AccountRoute.Withdraw.name) { WithdrawScreen(model, closeForm) }
+    composable(AccountRoute.Profile.name) {
+        val user = model.user ?: return@composable
+        MyAccountScreen(
+            model, user,
+            onBack = { nav.popBackStack() },
+            onName = {
+                model.beginNameChange()
+                nav.navigate(AccountRoute.Name.name) { launchSingleTop = true }
+            },
+            onPassword = {
+                model.clearAccountForm()
+                nav.navigate(AccountRoute.Password.name) { launchSingleTop = true }
+            },
+            onWithdraw = {
+                model.clearAccountForm()
+                nav.navigate(AccountRoute.Withdraw.name) { launchSingleTop = true }
+            },
+        )
+    }
+    composable(AccountRoute.Name.name) {
+        model.user?.let { NameChangeScreen(model, it, closeForm) }
+    }
+    composable(AccountRoute.Password.name) {
+        if (model.user?.method == AuthMethod.Email) PasswordChangeScreen(model, closeForm)
+    }
+    composable(AccountRoute.Withdraw.name) {
+        if (model.user != null) WithdrawScreen(model, closeForm)
     }
 }

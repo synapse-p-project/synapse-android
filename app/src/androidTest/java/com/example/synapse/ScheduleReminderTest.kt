@@ -37,14 +37,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class ScheduleReminderTest {
-    @get:Rule
-    val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val auth = SignedInTestAccount("leaveReminder")
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @Before
+    fun waitForSession() = compose.awaitMainScreen()
 
     @Test
     fun reminderOnlyChangeUsesExistingDiscardConfirmation() {
@@ -83,7 +87,7 @@ class ScheduleReminderTest {
     @Test
     fun manualFormSavesEditsAndCanDeleteItsReminder() {
         val context = compose.activity.applicationContext
-        val store = DiscoveryStore(context)
+        val store = DiscoveryStore(context, auth.id)
         val title = "[테스트] 재예약 ${UUID.randomUUID().toString().take(8)}"
         compose.onAllNodesWithText("일정").onLast().performClick()
         val today = LocalDate.now()
@@ -126,7 +130,7 @@ class ScheduleReminderTest {
             context, 0,
             Intent().setClassName(context, "com.example.synapse.feature.schedule.ScheduleReminderReceiver")
                 .setAction("com.example.synapse.FIRE_SCHEDULE_REMINDER")
-                .setData(Uri.Builder().scheme("synapse").authority("schedule-alarm").appendPath(id).build()),
+                .setData(Uri.Builder().scheme("synapse").authority("schedule-alarm").appendPath(auth.id).appendPath(id).build()),
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
         )
 
@@ -134,8 +138,8 @@ class ScheduleReminderTest {
     fun realAlarmPostsForLatestScheduleAndSkipsCancelledSchedules() {
         val context = compose.activity.applicationContext
         val arguments = InstrumentationRegistry.getArguments()
-        val store = DiscoveryStore(context)
-        val reminders = ScheduleReminders(context)
+        val store = DiscoveryStore(context, auth.id)
+        val reminders = ScheduleReminders(context, auth.id)
         val notifications = context.getSystemService(NotificationManager::class.java)
         val start = LocalDateTime.now().plusSeconds(12).withNano(0)
         val suffix = UUID.randomUUID().toString().take(8)
@@ -177,7 +181,7 @@ class ScheduleReminderTest {
                     SystemClock.sleep(200)
                 }
                 assertTrue(store.reminderDelivered(manual.id, reminder.revision))
-                val tag = "schedule/${manual.id}"
+                val tag = "${auth.id}/schedule/${manual.id}"
                 if (allowed) {
                     compose.waitUntil(5_000) { notifications.activeNotifications.any { it.tag == tag } }
                     val posted = notifications.activeNotifications.single { it.tag == tag }
@@ -188,7 +192,7 @@ class ScheduleReminderTest {
                     assertFalse(notifications.activeNotifications.any { it.tag == tag })
                 }
                 assertFalse(notifications.activeNotifications.any {
-                    it.tag == "schedule/$discoveryId" || it.tag == "schedule/${cancelled.id}"
+                    it.tag == "${auth.id}/schedule/$discoveryId" || it.tag == "${auth.id}/schedule/${cancelled.id}"
                 })
             }
         } finally {

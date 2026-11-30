@@ -74,8 +74,6 @@ internal class AuthUiState {
         internal set
     var registration by mutableStateOf(RegistrationDraft())
         internal set
-    var registrationComplete by mutableStateOf(false)
-        internal set
     var resetEmail by mutableStateOf("")
         internal set
     var resetComplete by mutableStateOf(false)
@@ -127,7 +125,7 @@ internal class AuthViewModel(
     }
 
     private fun sessionFor(user: AuthUser): AuthSessionState =
-        if (user.method == AuthMethod.Email && !user.emailVerified) {
+        if (user.method == AuthMethod.Email && !user.emailVerified && !user.isLocalDevelopmentAccount) {
             AuthSessionState.VerificationPending(user.accountLabel)
         } else AuthSessionState.SignedIn(user)
 
@@ -170,9 +168,9 @@ internal class AuthViewModel(
     fun register() {
         val draft = state.registration
         if (!draft.canRegister) return
-        request(call = { repository.register(draft.name.trim(), draft.email.trim(), draft.password) }) {
-            state.registration = RegistrationDraft()
-            state.registrationComplete = true
+        request(call = { repository.register(draft.name.trim(), draft.email.trim(), draft.password) }) { signedIn ->
+            clearPublicForms()
+            state.session = sessionFor(signedIn)
         }
     }
 
@@ -252,7 +250,6 @@ internal class AuthViewModel(
         state.loginEmail = ""
         state.loginPassword = ""
         state.registration = RegistrationDraft()
-        state.registrationComplete = false
         state.resetEmail = ""
         state.resetComplete = false
     }

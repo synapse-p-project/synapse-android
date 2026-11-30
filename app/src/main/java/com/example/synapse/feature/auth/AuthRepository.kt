@@ -8,6 +8,7 @@ internal data class AuthUser(
     val email: String?,
     val method: AuthMethod,
     val emailVerified: Boolean,
+    val isLocalDevelopmentAccount: Boolean = false,
 ) {
     val displayName: String get() = name?.trim()?.takeIf(String::isNotEmpty)
         ?: if (method == AuthMethod.Kakao) "카카오 사용자" else "사용자"
@@ -24,6 +25,7 @@ internal sealed interface AuthSessionState {
 }
 
 internal enum class AuthError(val message: String) {
+    KakaoUnavailable("카카오 로그인은 아직 연동 전이에요."),
     InvalidCredentials("이메일 또는 비밀번호를 확인해 주세요."),
     DuplicateEmail("이미 사용 중인 테스트 이메일이에요."),
     VerificationRequired("이메일 인증 상태를 확인해 주세요."),
@@ -44,7 +46,7 @@ internal interface AuthRepository {
     suspend fun checkRegistrationEmail(email: String): AuthResult<Unit>
     suspend fun requestVerification(email: String): AuthResult<Unit>
     suspend fun confirmVerification(email: String): AuthResult<Unit>
-    suspend fun register(name: String, email: String, password: String): AuthResult<Unit>
+    suspend fun register(name: String, email: String, password: String): AuthResult<AuthUser>
     suspend fun requestPasswordReset(email: String): AuthResult<Unit>
     suspend fun changeName(name: String): AuthResult<AuthUser>
     suspend fun changePassword(current: String, replacement: String): AuthResult<Unit>

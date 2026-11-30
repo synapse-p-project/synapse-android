@@ -26,6 +26,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.delay
 import org.junit.Assert.assertEquals
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -141,7 +142,11 @@ class CustomerInquiryFlowTest {
 
 @RunWith(AndroidJUnit4::class)
 class CustomerInquiryNavigationTest {
-    @get:Rule val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val auth = SignedInTestAccount()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @Before
+    fun waitForSession() = compose.awaitMainScreen()
 
     @Test
     fun settingsEntryOpensStandaloneInquiryScreen() {

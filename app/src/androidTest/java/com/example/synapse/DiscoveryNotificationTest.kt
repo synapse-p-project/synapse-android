@@ -10,22 +10,27 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.example.synapse.feature.auth.accountStorageName
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class DiscoveryNotificationTest {
-    @get:Rule
-    val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val auth = SignedInTestAccount("leaveNotification")
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @Before
+    fun waitForSession() = compose.awaitMainScreen()
 
     @Test
     fun savesDiscoveryWithNotificationsOffAndRespectsSystemPermissionWhenOn() {
         val context = compose.activity
-        val preferences = context.getSharedPreferences("app_settings", 0)
+        val preferences = context.getSharedPreferences(accountStorageName("app_settings", auth.id), 0)
         val hadSetting = preferences.contains("discovery_notifications")
         val previousSetting = preferences.getBoolean("discovery_notifications", true)
         val manager = context.getSystemService(NotificationManager::class.java)

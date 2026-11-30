@@ -17,9 +17,9 @@ import androidx.compose.ui.unit.sp
 import com.example.synapse.feature.discovery.DiscoveryPage
 
 @Composable
-internal fun AiDiscoveryNotificationSettingsScreen(onBack: () -> Unit) {
+internal fun AiDiscoveryNotificationSettingsScreen(accountId: String, onBack: () -> Unit) {
     val context = LocalContext.current
-    val settings = remember(context) { SettingsPreferences(context) }
+    val settings = remember(context) { SettingsPreferences(context, accountId) }
     var newDiscovery by remember(settings) { mutableStateOf(settings.discoveryNotificationsEnabled()) }
     var registration by remember(settings) { mutableStateOf(settings.discoveryRegistrationNotificationsEnabled()) }
     var preview by remember(settings) { mutableStateOf(settings.discoveryNotificationPreviewEnabled()) }

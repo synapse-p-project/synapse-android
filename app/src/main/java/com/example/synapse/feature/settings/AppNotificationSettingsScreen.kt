@@ -31,10 +31,10 @@ import com.example.synapse.feature.schedule.canScheduleExactReminders
 import com.example.synapse.feature.today.LineIcon
 
 @Composable
-internal fun AppNotificationSettingsScreen(onBack: () -> Unit) {
+internal fun AppNotificationSettingsScreen(accountId: String, onBack: () -> Unit) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val settings = remember(context) { SettingsPreferences(context) }
+    val settings = remember(context) { SettingsPreferences(context, accountId) }
     var status by remember(context) { mutableStateOf(appNotificationStatus(context)) }
     var exactAllowed by remember(context) { mutableStateOf(canScheduleExactReminders(context)) }
     var scheduleEnabled by remember(settings) { mutableStateOf(settings.scheduleRemindersEnabled()) }
@@ -55,8 +55,8 @@ internal fun AppNotificationSettingsScreen(onBack: () -> Unit) {
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         status = appNotificationStatus(context)
     }
-    val reminders = remember(context) { ScheduleReminders(context) }
-    val store = remember(context) { DiscoveryStore(context) }
+    val reminders = remember(context) { ScheduleReminders(context, accountId) }
+    val store = remember(context) { DiscoveryStore(context, accountId) }
 
     DiscoveryPage("알림 설정", onBack) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {

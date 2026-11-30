@@ -16,14 +16,18 @@ import com.example.synapse.feature.schedule.ScheduleReminders
 import com.example.synapse.feature.settings.SettingsPreferences
 import com.example.synapse.feature.settings.ThemePreference
 import java.io.File
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class SettingsFeatureTest {
-    @get:Rule
-    val compose = createAndroidComposeRule<MainActivity>()
+    @get:Rule(order = 0) val auth = SignedInTestAccount()
+    @get:Rule(order = 1) val compose = createAndroidComposeRule<MainActivity>()
+
+    @Before
+    fun waitForSession() = compose.awaitMainScreen()
 
     @Test
     fun darkThemeKeepsNewSettingsReadableAndRestoresTheOriginalTheme() {
@@ -55,7 +59,7 @@ class SettingsFeatureTest {
     @Test
     fun settingsScreensAndSwitchesAreReachablePersistentAndScreenshotReady() {
         val context = compose.activity
-        val settings = SettingsPreferences(context)
+        val settings = SettingsPreferences(context, auth.id)
         val original = listOf(
             settings.discoveryNotificationsEnabled(),
             settings.discoveryRegistrationNotificationsEnabled(),
@@ -148,9 +152,9 @@ class SettingsFeatureTest {
             settings.saveScheduleRemindersEnabled(original[3])
             settings.saveSmsDiscoveryNotificationsEnabled(original[4])
             settings.saveKakaoDiscoveryNotificationsEnabled(original[5])
-            val reminderService = ScheduleReminders(context)
+            val reminderService = ScheduleReminders(context, auth.id)
             if (original[3]) reminderService.restore()
-            else DiscoveryStore(context).schedules().forEach { reminderService.cancel(it.id) }
+            else DiscoveryStore(context, auth.id).schedules().forEach { reminderService.cancel(it.id) }
         }
     }
 

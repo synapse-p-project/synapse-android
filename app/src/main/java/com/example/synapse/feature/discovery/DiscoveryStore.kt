@@ -2,6 +2,7 @@ package com.example.synapse.feature.discovery
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.synapse.feature.auth.accountStorageName
 import com.example.synapse.feature.settings.publishDiscoveryNotification
 import com.example.synapse.feature.settings.publishDiscoveryRegistrationNotification
 import com.example.synapse.feature.schedule.SampleSchedules
@@ -121,11 +122,13 @@ internal class DiscoveryStore(
     private val onDiscoveryAdded: (DiscoveryItem) -> Unit = {},
     private val onRegistrationAdded: (String, DiscoveredEvent) -> Unit = { _, _ -> },
 ) {
-    constructor(context: Context) : this(
-        context.getSharedPreferences("discovery", Context.MODE_PRIVATE),
-        context.getSharedPreferences(SmsPreferencesName, Context.MODE_PRIVATE),
-        { item -> publishDiscoveryNotification(context.applicationContext, item) },
-        { id, event -> publishDiscoveryRegistrationNotification(context.applicationContext, id, event) },
+    constructor(context: Context, accountId: String) : this(
+        context.getSharedPreferences(accountStorageName("discovery", accountId), Context.MODE_PRIVATE),
+        context.getSharedPreferences(accountStorageName(SmsPreferencesName, accountId), Context.MODE_PRIVATE),
+        { item -> publishDiscoveryNotification(context.applicationContext, item, accountId) },
+        { id, event ->
+            publishDiscoveryRegistrationNotification(context.applicationContext, id, event, accountId)
+        },
     )
 
     fun smsMessages(): List<DiscoveryItem> = synchronized(smsPreferences) {

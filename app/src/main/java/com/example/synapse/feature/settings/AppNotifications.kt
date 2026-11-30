@@ -17,10 +17,12 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.example.synapse.MainActivity
 import com.example.synapse.R
+import com.example.synapse.feature.auth.withActiveAccount
 import com.example.synapse.feature.discovery.DiscoveryItem
 import com.example.synapse.feature.discovery.DiscoverySource
 import com.example.synapse.feature.discovery.DiscoveryTimeLabel
 
+private const val NotificationAccount = "com.example.synapse.NOTIFICATION_ACCOUNT"
 private const val GeneralChannelId = "synapse_general"
 internal const val ScheduleChannelId = "synapse_schedule_reminders"
 internal const val ExactAlarmPermissionDescription =
@@ -46,20 +48,22 @@ internal enum class NotificationDestination(val action: String, val idExtra: Str
     Discovery("com.example.synapse.OPEN_DISCOVERY", "com.example.synapse.DISCOVERY_ID", "discovery"),
     Schedule("com.example.synapse.OPEN_SCHEDULE", "com.example.synapse.SCHEDULE_ID", "schedule");
 
-    fun makeIntent(context: Context, id: String) = Intent(context, MainActivity::class.java).apply {
+    fun makeIntent(context: Context, id: String, accountId: String) = Intent(context, MainActivity::class.java).apply {
         action = this@NotificationDestination.action
-        data = Uri.Builder().scheme("synapse").authority(authority).appendPath(id).build()
+        data = Uri.Builder().scheme("synapse").authority(authority).appendPath(accountId).appendPath(id).build()
         putExtra(idExtra, id)
+        putExtra(NotificationAccount, accountId)
         addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
 }
 
-internal data class NotificationTarget(val destination: NotificationDestination, val id: String)
+internal data class NotificationTarget(val destination: NotificationDestination, val id: String, val accountId: String)
 
 internal fun Intent.notificationTarget(): NotificationTarget? {
     val destination = NotificationDestination.entries.firstOrNull { it.action == action } ?: return null
     val id = getStringExtra(destination.idExtra)?.takeIf { it.isNotBlank() } ?: return null
-    return NotificationTarget(destination, id)
+    val accountId = getStringExtra(NotificationAccount) ?: return null
+    return NotificationTarget(destination, id, accountId)
 }
 
 internal enum class AppNotificationStatus {
@@ -104,8 +108,14 @@ internal fun appNotificationStatus(context: Context, channelId: String = General
     }
 }
 
-internal fun publishDiscoveryNotification(context: Context, item: DiscoveryItem) {
-    val settings = SettingsPreferences(context)
+internal fun publishDiscoveryNotification(context: Context, item: DiscoveryItem, accountId: String) {
+    withActiveAccount(context, accountId) {
+        postDiscoveryNotification(context, item, accountId)
+    }
+}
+
+private fun postDiscoveryNotification(context: Context, item: DiscoveryItem, accountId: String) {
+    val settings = SettingsPreferences(context, accountId)
     if (item.source.isFixture || !shouldPublishDiscoveryAlert(
             item.source,
             settings.discoveryNotificationsEnabled(),
@@ -130,7 +140,7 @@ internal fun publishDiscoveryNotification(context: Context, item: DiscoveryItem)
         ).joinToString(" · ")
         val previewEnabled = settings.discoveryNotificationPreviewEnabled()
         val content = details.takeIf { it.isNotBlank() } ?: "새로운 일정 정보를 확인해 보세요."
-        val intent = NotificationDestination.Discovery.makeIntent(context, item.id)
+        val intent = NotificationDestination.Discovery.makeIntent(context, item.id, accountId)
         val target = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         val genericPreview = NotificationCompat.Builder(context, GeneralChannelId)
             .setSmallIcon(R.drawable.ic_discovery_notification)
@@ -148,15 +158,31 @@ internal fun publishDiscoveryNotification(context: Context, item: DiscoveryItem)
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build()
-        context.getSystemService(NotificationManager::class.java).notify(item.id, 0, notification)
+        context.getSystemService(NotificationManager::class.java).notify("$accountId/${item.id}", 0, notification)
     } catch (error: SecurityException) {
         // Permission or notification access may change between checking and posting.
         Log.w("DiscoveryNotification", "Unable to post discovery notification", error)
     }
 }
 
-internal fun publishDiscoveryRegistrationNotification(context: Context, id: String, event: com.example.synapse.feature.discovery.DiscoveredEvent) {
-    val settings = SettingsPreferences(context)
+internal fun publishDiscoveryRegistrationNotification(
+    context: Context,
+    id: String,
+    event: com.example.synapse.feature.discovery.DiscoveredEvent,
+    accountId: String,
+) {
+    withActiveAccount(context, accountId) {
+        postDiscoveryRegistrationNotification(context, id, event, accountId)
+    }
+}
+
+private fun postDiscoveryRegistrationNotification(
+    context: Context,
+    id: String,
+    event: com.example.synapse.feature.discovery.DiscoveredEvent,
+    accountId: String,
+) {
+    val settings = SettingsPreferences(context, accountId)
     if (!settings.discoveryRegistrationNotificationsEnabled()) return
     try {
         registerAppNotificationChannel(context)
@@ -175,7 +201,7 @@ internal fun publishDiscoveryRegistrationNotification(context: Context, id: Stri
             .setContentText("캘린더에서 등록한 일정을 확인해 보세요.")
             .build()
         val target = PendingIntent.getActivity(
-            context, 0, NotificationDestination.Schedule.makeIntent(context, id), PendingIntent.FLAG_IMMUTABLE,
+            context, 0, NotificationDestination.Schedule.makeIntent(context, id, accountId), PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, GeneralChannelId)
             .setSmallIcon(R.drawable.ic_discovery_notification)
@@ -188,7 +214,7 @@ internal fun publishDiscoveryRegistrationNotification(context: Context, id: Stri
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build()
-        context.getSystemService(NotificationManager::class.java).notify("registered/$id", 0, notification)
+        context.getSystemService(NotificationManager::class.java).notify("$accountId/registered/$id", 0, notification)
     } catch (error: SecurityException) {
         Log.w("DiscoveryNotification", "Unable to post registration notification", error)
     }

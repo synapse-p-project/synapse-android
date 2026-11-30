@@ -20,14 +20,6 @@ import com.example.synapse.feature.settings.*
 import com.example.synapse.feature.today.LineIcon
 
 @Composable
-internal fun AccountSettingsPreview(user: AuthUser, openProfile: () -> Unit) {
-    AuthPage("설정") {
-        SettingsDescription("개발용 Mock · 테스트 계정 전용 설정이에요.")
-        SettingsAccountCard(user.displayName, user.accountLabel, user.displayName.take(1), openProfile)
-    }
-}
-
-@Composable
 internal fun MyAccountScreen(
     model: AuthViewModel,
     user: AuthUser,
@@ -44,7 +36,7 @@ internal fun MyAccountScreen(
             AccountAvatar(64.dp, user.displayName.take(1))
             Text(user.displayName, style = SettingsTextStyle, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             SettingsDescription(user.accountLabel)
-            SettingsDescription("개발용 Mock 계정")
+            SettingsDescription("개발용 로컬 계정")
         }
         state.accountNotice?.let { SettingsDescription(it) }
         AuthErrorMessage(state.error)
@@ -175,8 +167,8 @@ internal fun WithdrawScreen(model: AuthViewModel, onBack: () -> Unit) {
     val enabled = !state.busy && state.withdrawalConfirmed
     AuthPage("회원 탈퇴", { if (!state.busy) onBack() }) {
         Text("회원 탈퇴 안내", style = SettingsTextStyle, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-        SettingsDescription("계정 정보와 서비스 데이터의 삭제·보존 범위는 정식 정책이 확정되면 안내해 드려요.")
-        SettingsDescription("개발용 Mock · 현재 테스트 계정에만 적용돼요. 실제 계정이나 기존 일정 및 AI 발견 데이터는 유지돼요.")
+        SettingsDescription("현재 로컬 테스트 계정과 로그인 정보가 삭제돼요.")
+        SettingsDescription("일정 및 AI 발견 데이터는 기기에 보존돼요. 삭제한 계정의 데이터는 새 계정에서 열 수 없어요.")
         PolicyCheck("탈퇴 안내를 확인했어요.", state.withdrawalConfirmed, !state.busy, model::editWithdrawal)
         AuthErrorMessage(state.error)
         AuthButton(if (state.busy) "처리 중…" else "회원 탈퇴", enabled) { showConfirmation = true }

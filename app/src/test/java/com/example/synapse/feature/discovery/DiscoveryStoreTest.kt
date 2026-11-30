@@ -1,6 +1,7 @@
 package com.example.synapse.feature.discovery
 
 import android.content.SharedPreferences
+import com.example.synapse.feature.auth.accountStorageName
 import com.example.synapse.feature.schedule.ReminderOption
 import com.example.synapse.feature.schedule.ScheduleEntry
 import com.example.synapse.feature.schedule.SampleSchedules
@@ -480,6 +481,46 @@ class DiscoveryStoreTest {
         assertEquals(1, restarted.schedules().count { it.id == "meeting" })
         assertTrue(restarted.deleteSchedule("meeting"))
         assertFalse(DiscoveryStore(preferences).schedules().any { it.id == "meeting" })
+    }
+
+    @Test
+    fun accountStoresKeepSchedulesDiscoveriesAndMessagesSeparateFromLegacyData() {
+        val files = mutableMapOf<String, MutableMap<String, Any>>()
+        fun openStore(accountId: String?): DiscoveryStore {
+            val discovery = files.getOrPut(accountStorageName("discovery", accountId)) { mutableMapOf() }
+            val sms = files.getOrPut(accountStorageName(SmsPreferencesName, accountId)) { mutableMapOf() }
+            return DiscoveryStore(archivePreferences(discovery), archivePreferences(sms))
+        }
+
+        val now = SampleDiscovery.date.atStartOfDay()
+        val legacy = openStore(null)
+        val legacySchedule = legacy.addManualSchedule(SampleDiscovery).id
+        assertTrue(legacy.addSmsNotification("기존 발신자", "내일 사무실에서 회의", now))
+        val legacyContents = files.mapValues { (_, values) -> values.toMap() }
+
+        val first = openStore("first-account")
+        val firstSchedule = first.addManualSchedule(SampleDiscovery).id
+        assertTrue(first.addTestMessage("테스트 원본", "테스트 확인", SampleDiscovery, now))
+        assertTrue(first.addSmsNotification("발신자", "내일 도서관에서 팀 회의", now))
+        val sms = first.smsMessages().single()
+        first.archive(sms.id)
+        first.register(first.testMessages().single().id, SampleDiscovery)
+
+        val second = openStore("second-account")
+        assertFalse(second.schedules().any { it.id == firstSchedule || it.id == legacySchedule })
+        assertTrue(second.testMessages().isEmpty())
+        assertTrue(second.smsMessages().isEmpty())
+        assertTrue(second.archivedIds().isEmpty())
+        assertTrue(second.registeredEvents().isEmpty())
+        assertTrue(second.addSmsNotification("발신자", "내일 도서관에서 팀 회의", now))
+        assertTrue(second.archivedIds().isEmpty())
+
+        val reopened = openStore("first-account")
+        assertTrue(reopened.schedules().any { it.id == firstSchedule })
+        assertEquals(sms, reopened.smsMessages().single())
+        assertEquals(setOf(sms.id), reopened.archivedIds())
+        assertEquals(SampleDiscovery, reopened.registeredEvents().values.single())
+        legacyContents.forEach { (name, values) -> assertEquals(values, files[name]) }
     }
 
     private fun archivePreferences(values: MutableMap<String, Any>): SharedPreferences {

@@ -11,6 +11,9 @@ import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationCompat
+import com.example.synapse.feature.auth.activeAccountId
+import com.example.synapse.feature.auth.activeAccountStartedAt
+import com.example.synapse.feature.auth.withActiveAccount
 import java.time.Instant
 import java.time.ZoneId
 
@@ -27,6 +30,7 @@ internal fun hasSmsNotificationAccess(context: Context): Boolean {
 
 class SmsNotificationListener : NotificationListenerService() {
     override fun onNotificationPosted(posted: StatusBarNotification) {
+        val accountId = activeAccountId(this) ?: return
         if (!hasSmsNotificationAccess(this)) return
         if (posted.packageName != Telephony.Sms.getDefaultSmsPackage(this)) return
         val notification = posted.notification
@@ -61,6 +65,10 @@ class SmsNotificationListener : NotificationListenerService() {
         }
         if (body.isBlank() || !hasSmsNotificationAccess(this)) return
         val discoveryTime = Instant.ofEpochMilli(receivedAt).atZone(ZoneId.systemDefault()).toLocalDateTime()
-        DiscoveryStore(this).addSmsNotification(sender, body, discoveryTime)
+        withActiveAccount(this, accountId) {
+            val startedAt = activeAccountStartedAt(this) ?: return@withActiveAccount
+            if (receivedAt < startedAt) return@withActiveAccount
+            DiscoveryStore(this, accountId).addSmsNotification(sender, body, discoveryTime)
+        }
     }
 }

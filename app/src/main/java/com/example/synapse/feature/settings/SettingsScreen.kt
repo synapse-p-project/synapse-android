@@ -31,7 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.synapse.feature.today.LineIcon
-import com.example.synapse.feature.auth.DebugAuthEntry
+import com.example.synapse.feature.auth.AuthUser
 
 private val Ink: Color
     @Composable get() = MaterialTheme.colorScheme.onSurface
@@ -109,6 +109,8 @@ private val AppInformation = listOf(
 @Composable
 internal fun SettingsScreen(
     bottomBar: @Composable () -> Unit,
+    account: AuthUser,
+    onAccount: () -> Unit,
     onNotifications: () -> Unit,
     onMessageConnection: () -> Unit,
     onDiscoveryNotifications: () -> Unit,
@@ -122,7 +124,7 @@ internal fun SettingsScreen(
     val version = remember(context) {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }
-    var dialog by rememberSaveable { mutableStateOf<SettingsDialog?>(null) }
+    var showTheme by rememberSaveable { mutableStateOf(false) }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = bottomBar) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
@@ -131,13 +133,13 @@ internal fun SettingsScreen(
         ) {
             Text("설정", Modifier.padding(bottom = 12.dp), style = SettingsTextStyle,
                 color = Ink, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
-            SettingsAccountCard("김지우", "kimjiwoo2024@naver.com", "지") { dialog = SettingsDialog.Account }
+            SettingsAccountCard(account.displayName, account.accountLabel, account.displayName.take(1), onAccount)
             SettingsGroup("서비스 설정", ServiceSettings) { icon ->
                 when (icon) {
                     SettingsIcon.Bell -> onNotifications
                     SettingsIcon.Link -> onMessageConnection
                     SettingsIcon.Spark -> onDiscoveryNotifications
-                    SettingsIcon.Moon -> ({ dialog = SettingsDialog.Theme })
+                    SettingsIcon.Moon -> ({ showTheme = true })
                     else -> null
                 }
             }
@@ -150,56 +152,49 @@ internal fun SettingsScreen(
                     else -> null
                 }
             }
-            DebugAuthEntry(theme)
         }
     }
-    val activeDialog = dialog ?: return
-    val dismiss = { dialog = null }
+    if (!showTheme) return
+    val dismiss = { showTheme = false }
     SettingsModal(
-        title = activeDialog.title,
+        title = "테마",
         onDismiss = dismiss,
-        actionLabel = if (activeDialog == SettingsDialog.Theme) "닫기" else "확인",
+        actionLabel = "닫기",
         icon = {
-            if (activeDialog == SettingsDialog.Account) AccountAvatar(36.dp)
-            else Box(Modifier.size(36.dp).background(SettingsLavender, CircleShape), contentAlignment = Alignment.Center) {
-                SettingsLineIcon(activeDialog.icon)
+            Box(Modifier.size(36.dp).background(SettingsLavender, CircleShape), contentAlignment = Alignment.Center) {
+                SettingsLineIcon(SettingsIcon.Moon)
             }
         },
     ) {
-        when (activeDialog) {
-            SettingsDialog.Theme -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                SettingsDescription("앱에 적용할 화면 스타일을 선택하세요.")
-                Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(ThemePreference.Light, ThemePreference.Dark, ThemePreference.System).forEach { choice ->
-                        val selected = theme == choice
-                        val select = {
-                            onThemeChange(choice)
-                            dismiss()
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (selected) SettingsLavender else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, if (selected) SettingsAccent else SettingsOutline),
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SettingsDescription("앱에 적용할 화면 스타일을 선택하세요.")
+            Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(ThemePreference.Light, ThemePreference.Dark, ThemePreference.System).forEach { choice ->
+                    val selected = theme == choice
+                    val select = {
+                        onThemeChange(choice)
+                        dismiss()
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (selected) SettingsLavender else MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(1.dp, if (selected) SettingsAccent else SettingsOutline),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                                .selectable(selected, role = Role.RadioButton, onClick = select)
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
                         ) {
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 52.dp)
-                                    .selectable(selected, role = Role.RadioButton, onClick = select)
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                RadioButton(selected = selected, onClick = null,
-                                    colors = RadioButtonDefaults.colors(selectedColor = SettingsAccent))
-                                Text(choice.label, Modifier.weight(1f), style = SettingsTextStyle,
-                                    color = if (selected) SettingsAccent else Ink, fontSize = 14.sp,
-                                    lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
-                            }
+                            RadioButton(selected = selected, onClick = null,
+                                colors = RadioButtonDefaults.colors(selectedColor = SettingsAccent))
+                            Text(choice.label, Modifier.weight(1f), style = SettingsTextStyle,
+                                color = if (selected) SettingsAccent else Ink, fontSize = 14.sp,
+                                lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
-            }
-            else -> Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
-                SettingsDescription(activeDialog.message)
             }
         }
     }
@@ -228,11 +223,6 @@ internal fun AccountAvatar(size: androidx.compose.ui.unit.Dp, initial: String = 
     Box(Modifier.size(size).background(SettingsLavender, CircleShape), contentAlignment = Alignment.Center) {
         Text(initial, style = SettingsTextStyle, color = SettingsAccent, fontSize = 20.sp, fontWeight = FontWeight.Bold)
     }
-}
-
-private enum class SettingsDialog(val title: String, val icon: SettingsIcon, val message: String = "") {
-    Account("사용자 계정", SettingsIcon.Info, "카드에 표시된 이름과 이메일은 디자인 예시입니다. 계정 연결은 준비 중입니다."),
-    Theme("테마", SettingsIcon.Moon),
 }
 
 @Composable

@@ -1,6 +1,7 @@
 package com.example.synapse.feature.settings
 
 import android.content.Context
+import com.example.synapse.feature.auth.accountStorageName
 import com.example.synapse.feature.discovery.DiscoverySource
 
 internal fun shouldPublishDiscoveryAlert(
@@ -30,8 +31,8 @@ internal enum class ThemePreference(val key: String, val label: String) {
     }
 }
 
-internal class SettingsPreferences(context: Context) {
-    private val preferences = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+internal class SettingsPreferences(context: Context, accountId: String? = null) {
+    private val preferences = context.getSharedPreferences(accountStorageName("app_settings", accountId), Context.MODE_PRIVATE)
 
     fun theme(): ThemePreference = ThemePreference.fromKey(preferences.getString("theme", null))
 

@@ -11,6 +11,8 @@ import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.example.synapse.R
+import com.example.synapse.feature.auth.activeAccountId
+import com.example.synapse.feature.auth.withActiveAccount
 import com.example.synapse.feature.discovery.DiscoveryStore
 import com.example.synapse.feature.discovery.DiscoveryTimeLabel
 import com.example.synapse.feature.settings.AppNotificationStatus
@@ -31,14 +33,17 @@ internal fun canScheduleExactReminders(context: Context): Boolean =
 
 internal enum class ReminderReservation { Disabled, Past, Exact, Inexact, Failed }
 
-internal class ScheduleReminders(private val context: Context) {
+internal class ScheduleReminders(
+    private val context: Context,
+    private val accountId: String? = activeAccountId(context),
+) {
     private val alarms = context.getSystemService(AlarmManager::class.java)
     private val notifications = context.getSystemService(NotificationManager::class.java)
-    private val store = DiscoveryStore(context)
+    private val store by lazy { DiscoveryStore(context, checkNotNull(accountId)) }
 
     private fun alarmIntent(id: String) = Intent(context, ScheduleReminderReceiver::class.java).apply {
         action = FireReminder
-        data = Uri.Builder().scheme("synapse").authority("schedule-alarm").appendPath(id).build()
+        data = Uri.Builder().scheme("synapse").authority("schedule-alarm").appendPath(accountId).appendPath(id).build()
     }
 
     private fun cancelAlarm(id: String) {
@@ -50,8 +55,13 @@ internal class ScheduleReminders(private val context: Context) {
     }
 
     fun cancel(id: String) {
+        if (accountId == null) return
         cancelAlarm(id)
-        notifications.cancel("schedule/$id", 0)
+        notifications.cancel("$accountId/schedule/$id", 0)
+    }
+
+    fun cancelAll() {
+        if (accountId != null) store.schedules().forEach { cancel(it.id) }
     }
 
     fun replace(entry: ScheduleEntry): ReminderReservation {
@@ -65,8 +75,9 @@ internal class ScheduleReminders(private val context: Context) {
     }
 
     fun restore(cancelPast: Boolean = false) {
+        if (accountId == null || activeAccountId(context) != accountId) return
         val schedules = store.schedules()
-        if (!SettingsPreferences(context).scheduleRemindersEnabled()) {
+        if (!SettingsPreferences(context, accountId).scheduleRemindersEnabled()) {
             schedules.forEach { cancel(it.id) }
             return
         }
@@ -83,7 +94,12 @@ internal class ScheduleReminders(private val context: Context) {
     }
 
     private fun reserve(entry: ScheduleEntry): ReminderReservation {
-        if (!SettingsPreferences(context).scheduleRemindersEnabled()) return ReminderReservation.Disabled
+        val id = accountId ?: return ReminderReservation.Disabled
+        return withActiveAccount(context, id) { reserveForActiveAccount(entry) } ?: ReminderReservation.Disabled
+    }
+
+    private fun reserveForActiveAccount(entry: ScheduleEntry): ReminderReservation {
+        if (!SettingsPreferences(context, accountId).scheduleRemindersEnabled()) return ReminderReservation.Disabled
         val reminder = entry.reminder ?: return ReminderReservation.Disabled
         val trigger = reminder.option.trigger(entry.event, ZoneId.systemDefault())?.toEpochMilli()
             ?: return ReminderReservation.Disabled
@@ -106,7 +122,14 @@ internal class ScheduleReminders(private val context: Context) {
     }
 
     fun deliver(intent: Intent) {
-        if (!SettingsPreferences(context).scheduleRemindersEnabled()) return
+        val id = accountId ?: return
+        val path = intent.data?.pathSegments ?: return
+        if (path.size != 2 || path.first() != id) return
+        withActiveAccount(context, id) { deliverForActiveAccount(intent, id) }
+    }
+
+    private fun deliverForActiveAccount(intent: Intent, accountId: String) {
+        if (!SettingsPreferences(context, accountId).scheduleRemindersEnabled()) return
         val id = intent.data?.lastPathSegment ?: return
         val entry = store.schedules().firstOrNull { it.id == id } ?: return
         val reminder = entry.reminder ?: return
@@ -123,7 +146,7 @@ internal class ScheduleReminders(private val context: Context) {
             event.title, event.date.toString(), event.time.format(DiscoveryTimeLabel), event.place.takeIf { it.isNotBlank() },
         ).joinToString(" · ")
         val target = PendingIntent.getActivity(
-            context, 0, NotificationDestination.Schedule.makeIntent(context, id), PendingIntent.FLAG_IMMUTABLE,
+            context, 0, NotificationDestination.Schedule.makeIntent(context, id, accountId), PendingIntent.FLAG_IMMUTABLE,
         )
         val notification = NotificationCompat.Builder(context, ScheduleChannelId)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
@@ -136,7 +159,7 @@ internal class ScheduleReminders(private val context: Context) {
             .setOnlyAlertOnce(true)
             .build()
         try {
-            notifications.notify("schedule/$id", 0, notification)
+            notifications.notify("$accountId/schedule/$id", 0, notification)
         } catch (error: SecurityException) {
             Log.w("ScheduleReminders", "Unable to publish schedule reminder", error)
         }

@@ -32,6 +32,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavType
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
+import com.example.synapse.feature.auth.AuthUser
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -114,6 +117,9 @@ internal fun SynapseNavigation(
     notificationTarget: NotificationTarget?,
     onNotificationHandled: () -> Unit,
     onThemeChange: (ThemePreference) -> Unit,
+    account: AuthUser,
+    profileRoute: String,
+    accountDestinations: NavGraphBuilder.(NavHostController) -> Unit,
 ) {
     val controller = rememberNavController()
     val discoverySnackbar = remember { SnackbarHostState() }
@@ -121,9 +127,10 @@ internal fun SynapseNavigation(
     val scope = rememberCoroutineScope()
     val currentTheme by rememberUpdatedState(theme)
     val updateTheme by rememberUpdatedState(onThemeChange)
+    val currentAccount by rememberUpdatedState(account)
     val context = LocalContext.current.applicationContext
-    val discoveryStore = remember(context) { DiscoveryStore(context) }
-    val reminders = remember(context) { ScheduleReminders(context) }
+    val discoveryStore = remember(context) { DiscoveryStore(context, account.id) }
+    val reminders = remember(context) { ScheduleReminders(context, account.id) }
     val isDebuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     val items = remember(isDebuggable) { discoveryItems(isDebuggable) }
     var testMessages by remember(discoveryStore) { mutableStateOf(discoveryStore.testMessages()) }
@@ -221,6 +228,7 @@ internal fun SynapseNavigation(
         popEnterTransition = { EnterTransition.None },
         popExitTransition = { ExitTransition.None },
     ) {
+        accountDestinations(controller)
         composable(MainTab.Today.route) {
             TodayScreen(
                 bottomBar = bottomBar,
@@ -253,6 +261,8 @@ internal fun SynapseNavigation(
         composable(MainTab.Settings.route) {
             SettingsScreen(
                 bottomBar = bottomBar,
+                account = currentAccount,
+                onAccount = { controller.navigate(profileRoute) { launchSingleTop = true } },
                 onNotifications = { controller.navigate(AppNotificationSettings) { launchSingleTop = true } },
                 onMessageConnection = openMessageConnections,
                 onDiscoveryNotifications = { controller.navigate(AiDiscoveryNotificationSettings) { launchSingleTop = true } },
@@ -263,7 +273,7 @@ internal fun SynapseNavigation(
             )
         }
         composable(AppNotificationSettings) {
-            AppNotificationSettingsScreen(onBack = { controller.popBackStack() })
+            AppNotificationSettingsScreen(account.id, onBack = { controller.popBackStack() })
         }
         composable(SmsNotificationSettings) {
             SmsNotificationSettingsScreen(onBack = { controller.popBackStack() })
@@ -280,7 +290,7 @@ internal fun SynapseNavigation(
             KakaoConnectionScreen(onBack = { controller.popBackStack() })
         }
         composable(AiDiscoveryNotificationSettings) {
-            AiDiscoveryNotificationSettingsScreen(onBack = { controller.popBackStack() })
+            AiDiscoveryNotificationSettingsScreen(account.id, onBack = { controller.popBackStack() })
         }
         composable(PrivacyPolicy) {
             PrivacyPolicyScreen(onBack = { controller.popBackStack() })

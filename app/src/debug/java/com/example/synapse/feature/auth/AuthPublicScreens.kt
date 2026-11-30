@@ -44,8 +44,7 @@ internal fun LoginScreen(model: AuthViewModel, openRegister: () -> Unit, openRes
             Text("중요한 일정을 놓치지 마세요.", style = SettingsTextStyle,
                 fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         }
-        SettingsDescription("개발용 Mock · 테스트 계정만 사용해 주세요.")
-        SettingsDescription("${MockAuthRepository.DemoEmail} / ${MockAuthRepository.DemoPassword}")
+        SettingsDescription("개발용 로컬 인증 · 테스트 계정만 사용해 주세요.")
         AuthField("이메일", state.loginEmail, { model.editLogin(email = it) },
             placeholder = "이메일을 입력해 주세요.",
             keyboard = KeyboardType.Email, enabled = !state.busy,
@@ -72,6 +71,7 @@ internal fun LoginScreen(model: AuthViewModel, openRegister: () -> Unit, openRes
         ) {
             Image(painterResource(R.drawable.kakao_login_label), "카카오 로그인", Modifier.size(125.dp, 19.dp))
         }
+        SettingsDescription("카카오 로그인은 아직 연동 전이에요.")
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             SettingsDescription("계정이 없으신가요?")
             TextButton(openRegister, enabled = !state.busy) { Text("회원가입") }
@@ -84,19 +84,6 @@ internal fun RegistrationScreen(model: AuthViewModel, onBack: () -> Unit, openPo
     val state = model.state
     val draft = state.registration
     val enabled = !state.busy
-    if (state.registrationComplete) {
-        AuthPage("회원가입", onBack, centerContent = true) {
-            AuthHeading(
-                "회원가입이 완료되었어요.", "로그인 후 서비스를 이용해 주세요.",
-                ::SettingsSuccessBadge, itemSpacing = 16.dp,
-            )
-            Text("개발용 Mock 가입이에요. 실제 계정이나 약관 동의 기록은 생성되지 않았어요.",
-                Modifier.fillMaxWidth().padding(bottom = 10.dp), style = SettingsTextStyle,
-                color = SettingsMuted, fontSize = 13.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
-            AuthButton("로그인하기", true, onBack)
-        }
-        return
-    }
     var now by remember(draft.resendAt) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(draft.resendAt) {
         while (now < draft.resendAt) {

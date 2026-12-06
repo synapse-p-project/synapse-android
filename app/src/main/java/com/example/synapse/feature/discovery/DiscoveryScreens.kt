@@ -1,5 +1,8 @@
 package com.example.synapse.feature.discovery
 
+import com.example.synapse.ui.NoticeSnackbarHost
+import com.example.synapse.ui.DiscoveryBadge
+import com.example.synapse.ui.navigation.ScreenHeader
 import com.example.synapse.ui.theme.synapseColor
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -28,7 +31,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -45,7 +47,7 @@ import androidx.compose.ui.unit.sp
 import com.example.synapse.feature.schedule.ScheduleActionButton
 import com.example.synapse.feature.schedule.ScheduleDateDialog
 import com.example.synapse.feature.schedule.ScheduleDeleteDialog
-import com.example.synapse.feature.schedule.ScheduleDiscardDialog
+import com.example.synapse.feature.schedule.rememberDiscardableBack
 import com.example.synapse.feature.schedule.ScheduleFormInput
 import com.example.synapse.feature.schedule.ReminderOption
 import com.example.synapse.feature.schedule.canScheduleExactReminders
@@ -88,26 +90,48 @@ internal fun DiscoveryDetailScreen(
     item: DiscoveryItem,
     onBack: () -> Unit,
     isRegistered: Boolean,
+    scheduleInTrash: Boolean,
     onScheduleAction: () -> Unit,
     onEdit: () -> Unit,
-    onArchive: (() -> Unit)?,
-    onRestore: (() -> Unit)?,
+    onDelete: () -> Unit,
 ) {
     val event = item.details
     val source = item.source
     val manual = source == DiscoverySource.TestMessage
     val sms = source == DiscoverySource.Sms
+    val sourceLabel = if (manual) "테스트 데이터" else source.label
+    var confirmDelete by rememberSaveable(item.id) { mutableStateOf(false) }
+    if (confirmDelete) {
+        TrashConfirmationDialog(
+            title = "발견 정보 삭제",
+            message = "삭제한 정보는 휴지통에서 복원할 수 있어요.",
+            confirmLabel = "삭제",
+            onDismiss = { confirmDelete = false },
+            onConfirm = {
+                confirmDelete = false
+                onDelete()
+            },
+        )
+    }
     DiscoveryPage("발견한 정보", onBack, actions = {
-        ScheduleActionButton(if (isRegistered) "등록된 일정" else "일정 등록", onScheduleAction)
-        if (onArchive != null) {
-            DiscoverySecondaryAction("보관하기", onArchive)
-        }
-        if (onRestore != null) {
-            DiscoverySecondaryAction("보관 해제", onRestore)
-        }
+        ScheduleActionButton(
+            label = when {
+                scheduleInTrash -> "연결 일정이 휴지통에 있어요"
+                isRegistered -> "등록된 일정"
+                else -> "일정 등록"
+            },
+            onClick = onScheduleAction,
+            enabled = !scheduleInTrash,
+        )
+        DiscoverySecondaryAction(
+            label = "발견 정보 삭제",
+            onClick = { confirmDelete = true },
+            foreground = TrashTint,
+            outline = synapseColor(Color(0xFFF0DCE2), Color(0xFF61404D)),
+        ) { TrashIcon(TrashTint, Modifier.size(16.dp)) }
     }) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            AnalysisBadge(when {
+            DiscoveryBadge(when {
                 source.isFixture -> source.label
                 manual || sms -> "로컬 규칙 분석"
                 else -> "AI 분석 완료"
@@ -117,7 +141,7 @@ internal fun DiscoveryDetailScreen(
                 when (source) {
                     DiscoverySource.Sms -> "문자 알림에서 발견한 일정 후보"
                     DiscoverySource.KakaoTalk -> "카카오톡에서 발견한 일정 정보"
-                    DiscoverySource.TestMessage -> source.label
+                    DiscoverySource.TestMessage -> sourceLabel
                     DiscoverySource.Example -> "앱에 기본으로 포함된 예시 일정 정보"
                     DiscoverySource.DebugFixture -> "개발·테스트용 일정 정보"
                 },
@@ -129,7 +153,7 @@ internal fun DiscoveryDetailScreen(
                 DetailRow("날짜", event.date?.format(DetailDate) ?: "확인 필요", "calendar")
                 DetailRow("시간", event.time?.format(DiscoveryTimeLabel) ?: "확인 필요", "clock")
                 DetailRow("장소", if (manual || sms) event.place.ifBlank { "미정" } else event.place, "pin")
-                DetailRow("출처", source.label, source.icon, last = true)
+                DetailRow("출처", sourceLabel, source.icon, last = true)
             }
         }
         val memo = (item.editedEvent ?: item.event)?.memo.orEmpty()
@@ -141,7 +165,13 @@ internal fun DiscoveryDetailScreen(
                 }
             }
         }
-        DiscoverySecondaryAction(if (isRegistered) "일정 수정" else "발견 정보 수정", onEdit)
+        if (!scheduleInTrash) {
+            DiscoverySecondaryAction(
+                label = if (isRegistered) "일정 수정" else "발견 정보 수정",
+                onClick = onEdit,
+                outline = Outline,
+            ) { DiscoveryEditIcon() }
+        }
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             FieldLabel("원본 메시지")
             Surface(color = MaterialTheme.colorScheme.surface, shape = FieldShape, border = BorderStroke(1.dp, Outline)) {
@@ -180,15 +210,39 @@ internal fun DiscoveryDetailScreen(
 }
 
 @Composable
-private fun DiscoverySecondaryAction(label: String, onClick: () -> Unit) {
+private fun DiscoverySecondaryAction(
+    label: String,
+    onClick: () -> Unit,
+    foreground: Color = Accent,
+    outline: Color = Accent,
+    icon: (@Composable () -> Unit)? = null,
+) {
     OutlinedButton(
         onClick = onClick,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 50.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = if (icon != null) 52.dp else 50.dp),
         shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface, contentColor = Accent),
-        border = BorderStroke(1.dp, Accent),
+        colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface, contentColor = foreground),
+        border = BorderStroke(1.dp, outline),
     ) {
+        if (icon != null) {
+            icon()
+            Spacer(Modifier.width(8.dp))
+        }
         Text(label, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+@Composable
+private fun DiscoveryEditIcon() {
+    Canvas(Modifier.size(16.dp)) {
+        val stroke = 1.4.dp.toPx()
+        val tip = Offset(size.width * .17f, size.height * .83f)
+        val side = Offset(size.width * .24f, size.height * .58f)
+        val top = Offset(size.width * .66f, size.height * .16f)
+        val corner = Offset(size.width * .84f, size.height * .34f)
+        val base = Offset(size.width * .42f, size.height * .76f)
+        val points = listOf(tip, side, top, corner, base, tip)
+        points.zipWithNext().forEach { (start, end) -> drawLine(Accent, start, end, stroke) }
     }
 }
 
@@ -228,7 +282,7 @@ internal fun DiscoveryRegistrationScreen(
         canSave = !registered,
         draft = item.smsDraft,
         header = {
-            AnalysisBadge(when (source) {
+            DiscoveryBadge(when (source) {
                 DiscoverySource.Sms, DiscoverySource.TestMessage -> "로컬 규칙 분석"
                 DiscoverySource.KakaoTalk -> "AI 발견 정보"
                 DiscoverySource.Example, DiscoverySource.DebugFixture -> source.label
@@ -243,13 +297,17 @@ internal fun DiscoveryRegistrationScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        Modifier.background(PaleGold, CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        LineIcon(source.icon, Gold, Modifier.size(12.dp))
-                        Text(source.label, color = synapseColor(Color(0xFF9A7B0A), Color(0xFFE6C76D)), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    if (source == DiscoverySource.Sms || source == DiscoverySource.KakaoTalk) {
+                        Row(
+                            Modifier.background(PaleGold, CircleShape).padding(horizontal = 10.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LineIcon(source.icon, Gold, Modifier.size(12.dp))
+                            Text(source.label, color = synapseColor(Color(0xFF9A7B0A), Color(0xFFE6C76D)), fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    } else {
+                        DiscoveryBadge(source.label)
                     }
                     if (source == DiscoverySource.Sms) {
                         Text("기본 문자 앱 알림", Modifier.weight(1f), color = Muted, fontSize = 13.sp)
@@ -313,30 +371,16 @@ private fun ScheduleForm(
     var memo by rememberSaveable { mutableStateOf(initial.memo) }
     var reminder by rememberSaveable { mutableStateOf(initialReminder ?: ReminderOption.None) }
     var picker by rememberSaveable { mutableStateOf<SchedulePicker?>(null) }
-    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
     val input = ScheduleFormInput(title, dateValue, minuteOfDay, place, memo)
     val date = input.date
     val time = input.time
     val validatedEvent = input.toEvent()
     val focusManager = LocalFocusManager.current
-    val requestExit: () -> Unit = {
-        if (input == initial && reminder == (initialReminder ?: ReminderOption.None)) {
-            onBack()
-        } else {
-            focusManager.clearFocus()
-            confirmDiscard = true
-        }
-    }
+    val requestExit = rememberDiscardableBack(
+        hasChanges = input != initial || reminder != (initialReminder ?: ReminderOption.None),
+        onBack = onBack,
+    )
     BackHandler(onBack = requestExit)
-    if (confirmDiscard) {
-        ScheduleDiscardDialog(
-            onKeepEditing = { confirmDiscard = false },
-            onDiscard = {
-                confirmDiscard = false
-                onBack()
-            },
-        )
-    }
 
     when (picker) {
         SchedulePicker.Date -> ScheduleDateDialog(date ?: LocalDate.now(), onDismiss = { picker = null }) {
@@ -540,7 +584,7 @@ internal fun ScheduleDetailScreen(
         )
     }) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (source == "AI 발견") AnalysisBadge("AI 발견으로 등록")
+            if (source == "AI 발견") DiscoveryBadge("AI 발견으로 등록")
             Text(event.title, color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         }
         Surface(color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(22.dp), border = BorderStroke(1.dp, Outline)) {
@@ -572,8 +616,8 @@ internal fun DiscoveryPage(
     Scaffold(
         modifier = Modifier.imePadding(),
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = { DiscoveryTopBar(title, onBack) },
-        snackbarHost = { snackbarHostState?.let { SnackbarHost(it) } },
+        topBar = { ScreenHeader(title, onBack) },
+        snackbarHost = { snackbarHostState?.let { NoticeSnackbarHost(it) } },
         bottomBar = {
             if (actions != null) {
                 Column(
@@ -586,41 +630,10 @@ internal fun DiscoveryPage(
     ) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding)
-                .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(top = 6.dp, bottom = 16.dp),
+                .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(top = 2.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
             content = content,
         )
-    }
-}
-
-@Composable
-private fun DiscoveryTopBar(title: String, onBack: () -> Unit) {
-    val iconColor = Ink
-    Box(
-        Modifier.fillMaxWidth().statusBarsPadding().height(56.dp).padding(horizontal = 12.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(title, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-        IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart)) {
-            Canvas(Modifier.size(18.dp).semantics { contentDescription = "뒤로 가기" }) {
-                val middle = Offset(size.width * .35f, center.y)
-                drawLine(iconColor, Offset(size.width * .65f, size.height * .2f), middle, 1.75.dp.toPx())
-                drawLine(iconColor, middle, Offset(size.width * .65f, size.height * .8f), 1.75.dp.toPx())
-            }
-        }
-    }
-}
-
-@Composable
-private fun AnalysisBadge(label: String) {
-    Row(
-        Modifier.background(Brush.linearGradient(listOf(Color(0xFFB0B9F5), Accent)), CircleShape)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        LineIcon("spark", Color.White, Modifier.size(12.dp))
-        Text(label, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
     }
 }
 

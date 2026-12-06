@@ -1,5 +1,7 @@
 package com.example.synapse.feature.discovery
 
+import androidx.activity.compose.BackHandler
+import com.example.synapse.feature.schedule.rememberDiscardableBack
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -21,7 +23,9 @@ private enum class ReviewPicker { Date, Time }
 internal fun TestMessageInputScreen(onBack: () -> Unit, onAnalyze: (String) -> Unit) {
     var message by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
-    DiscoveryPage("테스트 메시지 분석", onBack, actions = {
+    val requestBack = rememberDiscardableBack(message.isNotEmpty(), onBack)
+    BackHandler(onBack = requestBack)
+    DiscoveryPage("테스트 메시지 분석", requestBack, actions = {
         ScheduleActionButton("일정 분석하기", enabled = message.isNotBlank(), onClick = {
             focus.clearFocus()
             onAnalyze(message)
@@ -63,6 +67,11 @@ internal fun TestMessageReviewScreen(
     val time = minuteOfDay?.let { LocalTime.of(it / 60, it % 60) }
     val focus = LocalFocusManager.current
 
+    val requestBack = rememberDiscardableBack(
+        title != result.title || date != result.date || time != result.time || place != result.place || reviewed != original,
+        onBack,
+    )
+    BackHandler(onBack = requestBack)
     when (picker) {
         ReviewPicker.Date -> ScheduleDateDialog(date ?: referenceDate, onDismiss = { picker = null }) {
             day = it.toEpochDay()
@@ -75,7 +84,7 @@ internal fun TestMessageReviewScreen(
         null -> Unit
     }
 
-    DiscoveryPage("분석 결과 확인", onBack, actions = {
+    DiscoveryPage("분석 결과 확인", requestBack, actions = {
         ScheduleActionButton(
             "AI 발견에 추가",
             enabled = title.isNotBlank() && date != null && time != null && !duplicate,
@@ -108,6 +117,6 @@ internal fun TestMessageReviewScreen(
         }
         EditField("장소", place, { place = it }, icon = "pin", placeholder = "장소를 입력해 주세요 (선택)")
         EditField("원본 메시지", reviewed, { reviewed = it }, singleLine = false, minLines = 3)
-        Text("여기서 메시지를 수정해도 처음 입력한 원본은 함께 보관돼요.", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+        Text("여기서 메시지를 수정해도 처음 입력한 원본은 그대로 저장돼요.", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
     }
 }

@@ -73,6 +73,9 @@ internal enum class AppNotificationStatus {
     Allowed,
 }
 
+internal fun Context.brandedNotificationTitle(title: String): String =
+    getString(R.string.branded_notification_title, getString(R.string.app_name), title)
+
 internal fun registerAppNotificationChannel(context: Context) {
     val manager = context.getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(
@@ -144,12 +147,12 @@ private fun postDiscoveryNotification(context: Context, item: DiscoveryItem, acc
         val target = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         val genericPreview = NotificationCompat.Builder(context, GeneralChannelId)
             .setSmallIcon(R.drawable.ic_discovery_notification)
-            .setContentTitle("새로운 일정 정보가 있어요")
+            .setContentTitle(context.brandedNotificationTitle("새로운 일정 정보가 있어요"))
             .setContentText("새로운 발견 내용을 확인해 보세요.")
             .build()
         val notification = NotificationCompat.Builder(context, GeneralChannelId)
             .setSmallIcon(R.drawable.ic_discovery_notification)
-            .setContentTitle("새로운 일정을 발견했어요!")
+            .setContentTitle(context.brandedNotificationTitle("새로운 일정을 발견했어요!"))
             .setContentText(content)
             .setStyle(NotificationCompat.BigTextStyle().bigText(content))
             .setVisibility(if (previewEnabled) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)
@@ -197,7 +200,7 @@ private fun postDiscoveryRegistrationNotification(
         val content = details.takeIf { it.isNotBlank() } ?: "발견한 정보가 캘린더에 등록되었어요."
         val generic = NotificationCompat.Builder(context, GeneralChannelId)
             .setSmallIcon(R.drawable.ic_discovery_notification)
-            .setContentTitle("일정을 등록했어요")
+            .setContentTitle(context.brandedNotificationTitle("일정을 등록했어요"))
             .setContentText("캘린더에서 등록한 일정을 확인해 보세요.")
             .build()
         val target = PendingIntent.getActivity(
@@ -205,7 +208,7 @@ private fun postDiscoveryRegistrationNotification(
         )
         val notification = NotificationCompat.Builder(context, GeneralChannelId)
             .setSmallIcon(R.drawable.ic_discovery_notification)
-            .setContentTitle("발견한 정보를 일정에 등록했어요")
+            .setContentTitle(context.brandedNotificationTitle("발견한 정보를 일정에 등록했어요"))
             .setContentText(content)
             .setStyle(NotificationCompat.BigTextStyle().bigText(content))
             .setVisibility(if (previewEnabled) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)

@@ -15,7 +15,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.synapse.feature.schedule.ScheduleDialog
-import com.example.synapse.feature.schedule.ScheduleDiscardDialog
+import com.example.synapse.feature.schedule.rememberDiscardableBack
 import com.example.synapse.feature.settings.*
 import com.example.synapse.feature.today.LineIcon
 
@@ -109,21 +109,14 @@ internal fun NameChangeScreen(model: AuthViewModel, user: AuthUser, onBack: () -
     val state = model.state
     val dirty = state.name != user.name.orEmpty()
     val valid = state.name.isNotBlank() && state.name.trim() != user.name.orEmpty().trim()
-    var showDiscard by rememberSaveable { mutableStateOf(false) }
-    AuthPage("이름 변경", {
-        if (!state.busy) {
-            if (dirty) showDiscard = true else onBack()
-        }
-    }) {
+    val requestBack = rememberDiscardableBack(dirty, onBack)
+    AuthPage("이름 변경", { if (!state.busy) requestBack() }) {
         AuthField("이름", state.name, model::editName, placeholder = "새로운 이름을 입력해 주세요.",
             enabled = !state.busy, error = if (dirty && state.name.isBlank()) "이름을 입력해 주세요." else null)
         AuthErrorMessage(state.error)
         AuthButton(if (state.busy) "저장 중…" else "저장", valid && !state.busy) {
             model.saveName(onBack)
         }
-    }
-    if (showDiscard) {
-        ScheduleDiscardDialog(onKeepEditing = { showDiscard = false }, onDiscard = onBack)
     }
 }
 
@@ -132,7 +125,11 @@ internal fun PasswordChangeScreen(model: AuthViewModel, onBack: () -> Unit) {
     val state = model.state
     val input = state.passwordChange
     val enabled = !state.busy
-    AuthPage("비밀번호 변경", { if (enabled) onBack() }) {
+    val requestBack = rememberDiscardableBack(
+        input.current.isNotEmpty() || input.replacement.isNotEmpty() || input.confirmation.isNotEmpty(),
+        onBack,
+    )
+    AuthPage("비밀번호 변경", { if (enabled) requestBack() }) {
         SettingsDescription("개발용 Mock · 테스트 계정의 비밀번호 변경만 실행해요.")
         AuthField("현재 비밀번호", input.current, { model.editPassword(PasswordChange(it, input.replacement, input.confirmation)) },
             required = true, enabled = enabled, keyboard = KeyboardType.Password,

@@ -1,5 +1,7 @@
 package com.example.synapse.feature.settings
 
+import androidx.compose.ui.res.stringResource
+import com.example.synapse.R
 import android.Manifest
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -62,7 +64,7 @@ internal fun AppNotificationSettingsScreen(accountId: String, onBack: () -> Unit
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text("알림", style = SettingsTextStyle, color = MaterialTheme.colorScheme.onSurface,
                 fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold)
-            Text("Synapse에서 보내는 알림을 설정할 수 있어요.",
+            Text(stringResource(R.string.notification_settings_description, stringResource(R.string.app_name)),
                 style = SettingsTextStyle, color = SettingsMuted, fontSize = 13.sp, lineHeight = 18.sp)
         }
         SettingsPanel {

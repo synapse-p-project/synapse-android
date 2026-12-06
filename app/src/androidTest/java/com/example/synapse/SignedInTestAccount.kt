@@ -23,7 +23,8 @@ class SignedInTestAccount(private val keepSessionArgument: String? = null) : Ext
             val email = "${UUID.randomUUID()}@example.test"
             check(repository.requestVerification(email) == AuthResult.Success(Unit))
             check(repository.confirmVerification(email) == AuthResult.Success(Unit))
-            id = (repository.register("QA", email, "TestPassword123") as AuthResult.Success).value.id
+            check(repository.register("QA", email, "TestPassword123") == AuthResult.Success(Unit))
+            id = (repository.signIn(email, "TestPassword123") as AuthResult.Success).value.id
         }
     }
 

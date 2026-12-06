@@ -1,8 +1,10 @@
 package com.example.synapse.feature.settings
 
+import com.example.synapse.ui.navigation.ScreenHeader
 import com.example.synapse.ui.theme.synapseColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -26,6 +28,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import com.example.synapse.R
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -109,6 +114,7 @@ private val AppInformation = listOf(
 @Composable
 internal fun SettingsScreen(
     bottomBar: @Composable () -> Unit,
+    onBack: () -> Unit,
     account: AuthUser,
     onAccount: () -> Unit,
     onNotifications: () -> Unit,
@@ -125,14 +131,16 @@ internal fun SettingsScreen(
         context.packageManager.getPackageInfo(context.packageName, 0).versionName
     }
     var showTheme by rememberSaveable { mutableStateOf(false) }
-    Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = bottomBar) { padding ->
+    Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = { ScreenHeader("설정", onBack) },
+        bottomBar = bottomBar,
+    ) { padding ->
         Column(
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp).padding(top = 24.dp, bottom = 32.dp),
+                .padding(horizontal = 24.dp).padding(top = 20.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            Text("설정", Modifier.padding(bottom = 12.dp), style = SettingsTextStyle,
-                color = Ink, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
             SettingsAccountCard(account.displayName, account.accountLabel, account.displayName.take(1), onAccount)
             SettingsGroup("서비스 설정", ServiceSettings) { icon ->
                 when (icon) {
@@ -241,10 +249,18 @@ private fun SettingsGroup(title: String, items: List<SettingsItem>, actionFor: (
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                            SettingsLineIcon(item.icon)
+                            if (item.icon == SettingsIcon.Info) {
+                                Image(painterResource(R.drawable.official_logo), contentDescription = null)
+                            } else SettingsLineIcon(item.icon)
                         }
-                        Text(item.label, Modifier.weight(1f), style = SettingsTextStyle, color = Ink,
-                            fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
+                        Column(Modifier.weight(1f)) {
+                            Text(item.label, style = SettingsTextStyle, color = Ink,
+                                fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
+                            if (item.icon == SettingsIcon.Info) {
+                                Text(stringResource(R.string.app_name), style = SettingsTextStyle, color = SettingsMuted,
+                                    fontSize = 12.sp, lineHeight = 16.sp)
+                            }
+                        }
                         if (item.value == null) {
                             LineIcon("chevron", Chevron, Modifier.size(12.dp))
                         } else {

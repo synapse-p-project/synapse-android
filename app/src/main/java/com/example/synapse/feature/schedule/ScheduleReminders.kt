@@ -20,6 +20,7 @@ import com.example.synapse.feature.settings.NotificationDestination
 import com.example.synapse.feature.settings.ScheduleChannelId
 import com.example.synapse.feature.settings.SettingsPreferences
 import com.example.synapse.feature.settings.appNotificationStatus
+import com.example.synapse.feature.settings.brandedNotificationTitle
 import com.example.synapse.feature.settings.registerScheduleNotificationChannel
 import java.time.ZoneId
 
@@ -35,11 +36,11 @@ internal enum class ReminderReservation { Disabled, Past, Exact, Inexact, Failed
 
 internal class ScheduleReminders(
     private val context: Context,
-    private val accountId: String? = activeAccountId(context),
+    private val accountId: String,
 ) {
     private val alarms = context.getSystemService(AlarmManager::class.java)
     private val notifications = context.getSystemService(NotificationManager::class.java)
-    private val store by lazy { DiscoveryStore(context, checkNotNull(accountId)) }
+    private val store by lazy { DiscoveryStore(context, accountId) }
 
     private fun alarmIntent(id: String) = Intent(context, ScheduleReminderReceiver::class.java).apply {
         action = FireReminder
@@ -55,13 +56,12 @@ internal class ScheduleReminders(
     }
 
     fun cancel(id: String) {
-        if (accountId == null) return
         cancelAlarm(id)
         notifications.cancel("$accountId/schedule/$id", 0)
     }
 
     fun cancelAll() {
-        if (accountId != null) store.schedules().forEach { cancel(it.id) }
+        store.schedules().forEach { cancel(it.id) }
     }
 
     fun replace(entry: ScheduleEntry): ReminderReservation {
@@ -75,7 +75,7 @@ internal class ScheduleReminders(
     }
 
     fun restore(cancelPast: Boolean = false) {
-        if (accountId == null || activeAccountId(context) != accountId) return
+        if (activeAccountId(context) != accountId) return
         val schedules = store.schedules()
         if (!SettingsPreferences(context, accountId).scheduleRemindersEnabled()) {
             schedules.forEach { cancel(it.id) }
@@ -94,8 +94,7 @@ internal class ScheduleReminders(
     }
 
     private fun reserve(entry: ScheduleEntry): ReminderReservation {
-        val id = accountId ?: return ReminderReservation.Disabled
-        return withActiveAccount(context, id) { reserveForActiveAccount(entry) } ?: ReminderReservation.Disabled
+        return withActiveAccount(context, accountId) { reserveForActiveAccount(entry) } ?: ReminderReservation.Disabled
     }
 
     private fun reserveForActiveAccount(entry: ScheduleEntry): ReminderReservation {
@@ -122,13 +121,12 @@ internal class ScheduleReminders(
     }
 
     fun deliver(intent: Intent) {
-        val id = accountId ?: return
         val path = intent.data?.pathSegments ?: return
-        if (path.size != 2 || path.first() != id) return
-        withActiveAccount(context, id) { deliverForActiveAccount(intent, id) }
+        if (path.size != 2 || path.first() != accountId) return
+        withActiveAccount(context, accountId) { deliverForActiveAccount(intent) }
     }
 
-    private fun deliverForActiveAccount(intent: Intent, accountId: String) {
+    private fun deliverForActiveAccount(intent: Intent) {
         if (!SettingsPreferences(context, accountId).scheduleRemindersEnabled()) return
         val id = intent.data?.lastPathSegment ?: return
         val entry = store.schedules().firstOrNull { it.id == id } ?: return
@@ -150,7 +148,7 @@ internal class ScheduleReminders(
         )
         val notification = NotificationCompat.Builder(context, ScheduleChannelId)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle(reminder.option.notificationTitle(now - trigger))
+            .setContentTitle(context.brandedNotificationTitle(reminder.option.notificationTitle(now - trigger)))
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
@@ -168,7 +166,8 @@ internal class ScheduleReminders(
 
 class ScheduleReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val reminders = ScheduleReminders(context)
+        val accountId = activeAccountId(context) ?: return
+        val reminders = ScheduleReminders(context, accountId)
         when (intent.action) {
             FireReminder -> reminders.deliver(intent)
             Intent.ACTION_BOOT_COMPLETED, AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED ->

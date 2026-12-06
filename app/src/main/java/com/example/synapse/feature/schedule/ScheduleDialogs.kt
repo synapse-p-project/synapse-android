@@ -1,5 +1,7 @@
 package com.example.synapse.feature.schedule
 
+import com.example.synapse.feature.discovery.TrashConfirmationDialog
+import androidx.compose.ui.platform.LocalFocusManager
 import com.example.synapse.ui.theme.synapseColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -46,8 +48,6 @@ private val Muted: Color
     @Composable get() = synapseColor(Color(0xFF656B80), Color(0xFFB6BDD3))
 private val Neutral: Color
     @Composable get() = synapseColor(Color(0xFFF0F1F5), Color(0xFF303446))
-private val Danger: Color
-    @Composable get() = synapseColor(Color(0xFFBE364A), Color(0xFFB63849))
 private val DateSummary = DateTimeFormatter.ofPattern("M월 d일 EEEE", Locale.KOREAN)
 private val TimeSummary = DateTimeFormatter.ofPattern("a h:mm", Locale.KOREAN)
 
@@ -139,8 +139,35 @@ private fun TimeChoices(label: String, choices: IntRange, selected: Int, onSelec
 
 @Composable
 internal fun ScheduleDeleteDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
-    ScheduleDialog("일정을 삭제할까요?", onDismiss, "삭제", onConfirm, confirmColor = Danger) {
-        Text("삭제한 일정은 복구할 수 없습니다.", color = Muted, fontSize = 14.sp, lineHeight = 21.sp)
+    TrashConfirmationDialog(
+        title = "일정 삭제",
+        message = "삭제한 일정은 휴지통에서 복원할 수 있어요.",
+        confirmLabel = "삭제",
+        onDismiss = onDismiss,
+        onConfirm = onConfirm,
+    )
+}
+
+@Composable
+internal fun rememberDiscardableBack(hasChanges: Boolean, onBack: () -> Unit): () -> Unit {
+    var confirmDiscard by rememberSaveable { mutableStateOf(false) }
+    val focus = LocalFocusManager.current
+    if (confirmDiscard) {
+        ScheduleDiscardDialog(
+            onKeepEditing = { confirmDiscard = false },
+            onDiscard = {
+                confirmDiscard = false
+                onBack()
+            },
+        )
+    }
+    return {
+        if (hasChanges) {
+            focus.clearFocus()
+            confirmDiscard = true
+        } else {
+            onBack()
+        }
     }
 }
 

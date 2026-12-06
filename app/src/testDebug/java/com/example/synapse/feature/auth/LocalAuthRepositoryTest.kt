@@ -7,14 +7,24 @@ import org.junit.Test
 
 class LocalAuthRepositoryTest {
     @Test
-    fun registrationSignsInAndPersistsAccountAcrossRepositoryInstances() = runBlocking {
+    fun registrationPersistsOnlyTheAccountAndExplicitLoginRestoresAcrossRepositoryInstances() = runBlocking {
         val storage = TestStorage()
         val first = LocalAuthRepository(storage)
         assertEquals(AuthResult.Success(null), first.restoreSession())
         assertEquals(AuthResult.Failure(AuthError.VerificationRequired),
             first.register("First", "first@example.test", "Password123"))
 
-        val account = first.createAccount("First", "First@example.test")
+        first.confirmAddress("First@example.test")
+        assertEquals(AuthResult.Success(Unit), first.register("First", "First@example.test", "Password123"))
+        val restarted = LocalAuthRepository(storage)
+        assertEquals(AuthResult.Success(null), first.restoreSession())
+        assertEquals(AuthResult.Success(null), restarted.restoreSession())
+        assertNull(storage["session"])
+        assertNull(storage["session_started_at"])
+        assertEquals(AuthResult.Failure(AuthError.InvalidCredentials),
+            restarted.signIn("first@example.test", "WrongPassword1"))
+        val account = (restarted.signIn(" FIRST@EXAMPLE.TEST ", "Password123") as AuthResult.Success).value
+        assertEquals(account.id, java.util.UUID.fromString(account.id).toString())
         assertEquals("First@example.test", account.email)
         assertFalse(account.emailVerified)
         assertTrue(account.isLocalDevelopmentAccount)
@@ -22,8 +32,7 @@ class LocalAuthRepositoryTest {
         assertNotNull(storage["${account.id}/hash"])
         assertNotNull(storage["${account.id}/salt"])
 
-        val restarted = LocalAuthRepository(storage)
-        assertEquals(AuthResult.Success(account), restarted.restoreSession())
+        assertEquals(AuthResult.Success(account), LocalAuthRepository(storage).restoreSession())
         assertEquals(AuthResult.Failure(AuthError.DuplicateEmail),
             restarted.checkRegistrationEmail(" FIRST@EXAMPLE.TEST "))
         assertEquals(AuthResult.Success(Unit), restarted.signOut())
@@ -95,7 +104,8 @@ class LocalAuthRepositoryTest {
 
     private suspend fun LocalAuthRepository.createAccount(name: String, email: String): AuthUser {
         confirmAddress(email)
-        return (register(name, email, "Password123") as AuthResult.Success).value
+        assertEquals(AuthResult.Success(Unit), register(name, email, "Password123"))
+        return (signIn(email, "Password123") as AuthResult.Success).value
     }
 
     private class TestStorage : LocalAuthStorage {

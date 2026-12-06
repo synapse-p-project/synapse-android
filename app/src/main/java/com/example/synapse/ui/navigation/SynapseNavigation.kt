@@ -1,5 +1,7 @@
 package com.example.synapse.ui.navigation
 
+import com.example.synapse.ui.NoticeVisuals
+import com.example.synapse.ui.NoticeTone
 import com.example.synapse.ui.theme.synapseColor
 import android.content.pm.ApplicationInfo
 import android.net.Uri
@@ -31,6 +33,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavType
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
@@ -44,6 +47,7 @@ import com.example.synapse.feature.discovery.DiscoveryDetailScreen
 import com.example.synapse.feature.discovery.DiscoveryEditScreen
 import com.example.synapse.feature.discovery.AiDiscoveryListScreen
 import com.example.synapse.feature.discovery.DiscoveryFilter
+import com.example.synapse.feature.discovery.DiscoverySource
 import com.example.synapse.feature.discovery.discoveriesForFilter
 import com.example.synapse.feature.discovery.DiscoveryRegistrationScreen
 import com.example.synapse.feature.discovery.DiscoveryStore
@@ -53,11 +57,12 @@ import com.example.synapse.feature.discovery.ScheduleEditScreen
 import com.example.synapse.feature.discovery.SmsNotificationSettingsScreen
 import com.example.synapse.feature.discovery.MessageConnectionScreen
 import com.example.synapse.feature.discovery.KakaoConnectionScreen
+import com.example.synapse.feature.discovery.TrashKind
 import com.example.synapse.feature.discovery.TestMessageInputScreen
 import com.example.synapse.feature.discovery.TestMessageReviewScreen
 import com.example.synapse.feature.discovery.canonicalDiscoveryId
-import com.example.synapse.feature.discovery.discoveryItems
 import com.example.synapse.feature.discovery.discoveryListEntries
+import com.example.synapse.feature.discovery.trashForSource
 import com.example.synapse.feature.schedule.ScheduleScreen
 import com.example.synapse.feature.schedule.ReminderOption
 import com.example.synapse.feature.schedule.ReminderReservation
@@ -91,8 +96,9 @@ private const val DiscoveryDetail = "discovery/detail"
 private const val DiscoveryId = "itemId"
 private const val DiscoveryList = "discovery/list"
 private const val DiscoveryFilterKey = "filter"
-private const val DiscoveryListRoute = "$DiscoveryList?$DiscoveryFilterKey={$DiscoveryFilterKey}"
-private const val DiscoveryArchive = "discovery/archive"
+private const val DiscoverySourceKey = "source"
+private const val DiscoveryListRoute =
+    "$DiscoveryList?$DiscoveryFilterKey={$DiscoveryFilterKey}&$DiscoverySourceKey={$DiscoverySourceKey}"
 private const val DiscoveryRegistration = "discovery/registration"
 private const val DiscoveryEdit = "discovery/edit"
 private const val TestMessageInput = "discovery/test-message"
@@ -122,43 +128,56 @@ internal fun SynapseNavigation(
     accountDestinations: NavGraphBuilder.(NavHostController) -> Unit,
 ) {
     val controller = rememberNavController()
-    val discoverySnackbar = remember { SnackbarHostState() }
     val scheduleSnackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val currentTheme by rememberUpdatedState(theme)
     val updateTheme by rememberUpdatedState(onThemeChange)
     val currentAccount by rememberUpdatedState(account)
     val context = LocalContext.current.applicationContext
-    val discoveryStore = remember(context) { DiscoveryStore(context, account.id) }
-    val reminders = remember(context) { ScheduleReminders(context, account.id) }
+    val discoveryStore = remember(context, account.id) { DiscoveryStore(context, account.id) }
+    val reminders = remember(context, account.id) { ScheduleReminders(context, account.id) }
     val isDebuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
-    val items = remember(isDebuggable) { discoveryItems(isDebuggable) }
     var testMessages by remember(discoveryStore) { mutableStateOf(discoveryStore.testMessages()) }
     var smsMessages by remember(discoveryStore) { mutableStateOf(discoveryStore.smsMessages()) }
     DisposableEffect(discoveryStore) {
         val stopObserving = discoveryStore.observeSmsMessages { smsMessages = it }
         onDispose(stopObserving)
     }
-    var archivedIds by remember(discoveryStore) { mutableStateOf(discoveryStore.archivedIds()) }
-    var registrations by remember(discoveryStore) { mutableStateOf(discoveryStore.registeredEvents()) }
+    var hiddenDiscoveryIds by remember(discoveryStore) { mutableStateOf(discoveryStore.hiddenDiscoveryIds()) }
+    var trashEntries by remember(discoveryStore) { mutableStateOf(discoveryStore.trashEntries()) }
+    var scheduleSnapshot by remember(discoveryStore) { mutableStateOf(discoveryStore.scheduleSnapshot()) }
+    DisposableEffect(discoveryStore) {
+        val stopObserving = discoveryStore.observeSchedules { scheduleSnapshot = it }
+        onDispose(stopObserving)
+    }
     var discoveryEdits by remember(discoveryStore) { mutableStateOf(discoveryStore.discoveryEdits()) }
-    val discoveryEntries by remember(items) {
+    val discoveryEntries by remember(discoveryStore, isDebuggable) {
         derivedStateOf {
-            discoveryListEntries(items + testMessages + smsMessages, archivedIds, registrations.keys, discoveryEdits)
+            val savedFixtures = discoveryStore.savedDiscoveryFixtures(
+                isDebuggable, scheduleSnapshot.registeredIds, discoveryEdits.keys,
+            )
+            discoveryListEntries(
+                savedFixtures + testMessages + smsMessages, hiddenDiscoveryIds, scheduleSnapshot.registeredIds, discoveryEdits, scheduleSnapshot.trashedIds,
+            )
         }
     }
-    var schedules by remember(discoveryStore) { mutableStateOf(discoveryStore.schedules()) }
+    fun refreshTrash() {
+        hiddenDiscoveryIds = discoveryStore.hiddenDiscoveryIds()
+        trashEntries = discoveryStore.trashEntries()
+        discoveryEdits = discoveryStore.discoveryEdits()
+        testMessages = discoveryStore.testMessages()
+        smsMessages = discoveryStore.smsMessages()
+    }
     fun refreshScheduleReminder(id: String) {
-        schedules = discoveryStore.schedules()
-        val schedule = schedules.firstOrNull { it.id == id } ?: return
-        val message = when (reminders.replace(schedule)) {
-            ReminderReservation.Past -> "일정은 저장했어요. 알림 시각이 지나 예약하지 않았어요."
-            ReminderReservation.Failed -> "일정은 저장했지만 알림을 예약하지 못했어요."
-            ReminderReservation.Inexact -> "알림이 지연될 수 있어요."
+        val schedule = discoveryStore.schedules().firstOrNull { it.id == id } ?: return
+        val notice = when (reminders.replace(schedule)) {
+            ReminderReservation.Past -> NoticeVisuals("일정은 저장했어요. 알림 시각이 지나 예약하지 않았어요.", NoticeTone.Warning, SnackbarDuration.Long)
+            ReminderReservation.Failed -> NoticeVisuals("일정은 저장했지만 알림을 예약하지 못했어요.", NoticeTone.Error, SnackbarDuration.Long)
+            ReminderReservation.Inexact -> NoticeVisuals("알림이 지연될 수 있어요.", NoticeTone.Warning, SnackbarDuration.Long)
             else -> null
         }
         scheduleSnackbar.currentSnackbarData?.dismiss()
-        if (message != null) scope.launch { scheduleSnackbar.showSnackbar(message, duration = SnackbarDuration.Long) }
+        if (notice != null) scope.launch { scheduleSnackbar.showSnackbar(notice) }
     }
     var scheduleFocus by rememberSaveable { mutableStateOf<Long?>(null) }
     val entry by controller.currentBackStackEntryAsState()
@@ -172,16 +191,9 @@ internal fun SynapseNavigation(
         controller.navigate("$ScheduleEdit/${Uri.encode(id)}") { launchSingleTop = true }
     }
     val selectTab: (MainTab) -> Unit = { tab ->
+        // Keep distinct visits in the same stack so both back actions restore the previous entry.
         if (tab.route != controller.currentDestination?.route) {
-            if (tab == MainTab.Today) {
-                controller.popBackStack(MainTab.Today.route, inclusive = false, saveState = true)
-            } else {
-                controller.navigate(tab.route) {
-                    popUpTo(MainTab.Today.route) { saveState = true }
-                    launchSingleTop = true
-                    restoreState = true
-                }
-            }
+            controller.navigate(tab.route) { launchSingleTop = true }
         }
     }
     LaunchedEffect(notificationTarget, entry != null) {
@@ -196,7 +208,7 @@ internal fun SynapseNavigation(
                 DiscoveryDetail.takeIf { exists }
             }
             NotificationDestination.Schedule -> {
-                val schedule = schedules.firstOrNull { it.id == id }
+                val schedule = scheduleSnapshot.entries.firstOrNull { it.id == id }
                 if (fromHome || schedule == null) selectTab(MainTab.Schedule)
                 ScheduleDetail.takeIf { schedule != null }
             }
@@ -230,36 +242,48 @@ internal fun SynapseNavigation(
     ) {
         accountDestinations(controller)
         composable(MainTab.Today.route) {
+            val discoveryCount = discoveriesForFilter(discoveryEntries, DiscoveryFilter.New).size
             TodayScreen(
                 bottomBar = bottomBar,
-                discoveryCount = discoveriesForFilter(discoveryEntries, DiscoveryFilter.New).size,
+                discoveryCount = discoveryCount,
                 onOpenDiscovery = {
-                    controller.navigate("$DiscoveryList?$DiscoveryFilterKey=${DiscoveryFilter.New.name}") {
+                    val route = if (discoveryCount == 0) {
+                        DiscoveryList
+                    } else {
+                        "$DiscoveryList?$DiscoveryFilterKey=${DiscoveryFilter.New.name}"
+                    }
+                    controller.navigate(route) {
                         launchSingleTop = true
                     }
                 },
-                onOpenArchive = { controller.navigate(DiscoveryArchive) { launchSingleTop = true } },
-                entries = schedules,
+                entries = scheduleSnapshot.entries,
                 onOpenSchedule = openSchedule,
                 onOpenScheduleTab = { selectTab(MainTab.Schedule) },
-                onOpenSmsSettings = openSmsSettings,
-            )
-        }
-        composable(MainTab.Schedule.route) {
-            ScheduleScreen(
-                snackbarHostState = scheduleSnackbar,
-                bottomBar = bottomBar,
-                entries = schedules,
-                focusEpochDay = scheduleFocus,
-                onFocusHandled = { scheduleFocus = null },
-                onOpenSchedule = openSchedule,
-                onAddSchedule = { date ->
-                    controller.navigate("$ScheduleCreate/${date.toEpochDay()}") { launchSingleTop = true }
+                onOpenDiscoveryCategory = { source ->
+                    val route = source?.let { "$DiscoveryList?$DiscoverySourceKey=${it.name}" } ?: DiscoveryList
+                    controller.navigate(route) { launchSingleTop = true }
                 },
             )
         }
-        composable(MainTab.Settings.route) {
+        composable(MainTab.Schedule.route) { scheduleTabEntry ->
+            ScheduleScreen(
+                snackbarHostState = scheduleSnackbar,
+                bottomBar = bottomBar,
+                entries = scheduleSnapshot.entries,
+                focusEpochDay = scheduleFocus.takeIf { entry == scheduleTabEntry },
+                onFocusHandled = { if (controller.currentBackStackEntry == scheduleTabEntry) scheduleFocus = null },
+                onBack = { controller.backFrom(scheduleTabEntry) },
+                onOpenSchedule = openSchedule,
+                onAddSchedule = { date ->
+                    if (controller.currentBackStackEntry == scheduleTabEntry) {
+                        controller.navigate("$ScheduleCreate/${date.toEpochDay()}") { launchSingleTop = true }
+                    }
+                },
+            )
+        }
+        composable(MainTab.Settings.route) { settingsEntry ->
             SettingsScreen(
+                onBack = { controller.backFrom(settingsEntry) },
                 bottomBar = bottomBar,
                 account = currentAccount,
                 onAccount = { controller.navigate(profileRoute) { launchSingleTop = true } },
@@ -312,30 +336,49 @@ internal fun SynapseNavigation(
                 onBack = { controller.popBackStack() },
                 onReturnToSettings = {
                     inquiryViewModel.clearAfterLeaving()
-                    controller.popBackStack(MainTab.Settings.route, inclusive = false)
+                    if (controller.currentBackStackEntry == inquiryEntry) controller.popBackStack()
                 },
             )
         }
-        // Keep the existing archive route as an entry point to the unified list.
-        listOf(DiscoveryListRoute to DiscoveryFilter.All, DiscoveryArchive to DiscoveryFilter.Archived).forEach { (route, defaultFilter) ->
-            val arguments = if (route == DiscoveryListRoute) {
-                listOf(navArgument(DiscoveryFilterKey) { defaultValue = DiscoveryFilter.All.name })
-            } else emptyList()
-            composable(route, arguments = arguments) { listEntry ->
-                val filterName = listEntry.arguments?.getString(DiscoveryFilterKey)
-                AiDiscoveryListScreen(
-                    entries = discoveryEntries,
-                    initialFilter = DiscoveryFilter.entries.firstOrNull { it.name == filterName } ?: defaultFilter,
-                    bottomBar = bottomBar,
-                    snackbarHostState = discoverySnackbar,
-                    onOpen = openDiscovery,
-                    onAnalyzeMessage = { controller.navigate(TestMessageInput) { launchSingleTop = true } },
-                    onRestoreTest = if (isDebuggable) ({
-                        archivedIds = discoveryStore.restoreTestDiscovery()
-                        controller.popBackStack(MainTab.Today.route, inclusive = false)
-                    }) else null,
-                )
-            }
+        composable(
+            DiscoveryListRoute,
+            arguments = listOf(
+                navArgument(DiscoveryFilterKey) { defaultValue = DiscoveryFilter.All.name },
+                navArgument(DiscoverySourceKey) {
+                    type = NavType.StringType
+                    nullable = true
+                    defaultValue = null
+                },
+            ),
+        ) { listEntry ->
+            val filterName = listEntry.arguments?.getString(DiscoveryFilterKey)
+            val sourceName = listEntry.arguments?.getString(DiscoverySourceKey)
+            val source = DiscoverySource.entries.firstOrNull { it.name == sourceName }
+            AiDiscoveryListScreen(
+                onBack = { controller.backFrom(listEntry) },
+                entries = discoveryEntries,
+                initialFilter = DiscoveryFilter.entries.firstOrNull { it.name == filterName } ?: DiscoveryFilter.All,
+                source = source,
+                bottomBar = bottomBar,
+                onOpen = openDiscovery,
+                onAnalyzeMessage = { controller.navigate(TestMessageInput) { launchSingleTop = true } },
+                trashEntries = trashForSource(trashEntries, source),
+                onRestore = { key ->
+                    if (controller.currentBackStackEntry != listEntry || !discoveryStore.restoreTrashEntry(key)) {
+                        false
+                    } else {
+                        refreshTrash()
+                        if (key.kind == TrashKind.Schedule) refreshScheduleReminder(key.id)
+                        true
+                    }
+                },
+                onPermanentlyDelete = { key ->
+                    if (controller.currentBackStackEntry == listEntry && discoveryStore.permanentlyDelete(key)) refreshTrash()
+                },
+                onEmptyTrash = {
+                    if (controller.currentBackStackEntry == listEntry && discoveryStore.emptyTrash(source)) refreshTrash()
+                },
+            )
         }
         composable(TestMessageInput) { inputEntry ->
             TestMessageInputScreen(onBack = { controller.popBackStack() }) { message ->
@@ -347,59 +390,50 @@ internal fun SynapseNavigation(
             }
         }
         composable(TestMessageReview) { reviewEntry ->
-            val draft = controller.previousBackStackEntry?.savedStateHandle ?: return@composable
-            val message = draft.get<String>(OriginalMessageKey) ?: return@composable
-            val referenceDate = draft.get<Long>(AnalysisDayKey)?.let(LocalDate::ofEpochDay) ?: return@composable
+            val draft = controller.previousBackStackEntry?.savedStateHandle
+            val message = draft?.get<String>(OriginalMessageKey)
+                ?: return@composable SkipUnavailableDestination(controller, reviewEntry)
+            val referenceDate = draft.get<Long>(AnalysisDayKey)?.let(LocalDate::ofEpochDay)
+                ?: return@composable SkipUnavailableDestination(controller, reviewEntry)
             TestMessageReviewScreen(message, referenceDate, onBack = { controller.popBackStack() }) { event, reviewed ->
                 val added = controller.currentBackStackEntry == reviewEntry &&
                     discoveryStore.addTestMessage(message, reviewed, event, LocalDateTime.now())
                 if (added) {
                     testMessages = discoveryStore.testMessages()
-                    controller.navigate(DiscoveryList) {
-                        popUpTo(MainTab.Today.route)
-                        launchSingleTop = true
-                    }
+                    controller.popBackStack(DiscoveryListRoute, inclusive = false)
                 }
                 added
             }
         }
         composable("$DiscoveryDetail/{$DiscoveryId}") { detailEntry ->
             val id = detailEntry.arguments?.getString(DiscoveryId)?.let(::canonicalDiscoveryId)
-            val item = discoveryEntries.firstOrNull { it.item.id == id }?.item ?: return@composable
+            val item = discoveryEntries.firstOrNull { it.item.id == id }?.item
+                ?: return@composable SkipUnavailableDestination(controller, detailEntry)
             DiscoveryDetailScreen(
                 item = item,
                 onBack = { controller.popBackStack() },
-                isRegistered = item.id in registrations,
+                isRegistered = item.id in scheduleSnapshot.registeredIds,
+                scheduleInTrash = item.id in scheduleSnapshot.trashedIds,
                 onScheduleAction = {
-                    if (item.id in registrations) openSchedule(item.id)
+                    if (item.id in scheduleSnapshot.registeredIds) openSchedule(item.id)
                     else controller.navigate("$DiscoveryRegistration/${Uri.encode(item.id)}") { launchSingleTop = true }
                 },
                 onEdit = {
-                    if (item.id in registrations) editSchedule(item.id)
+                    if (item.id in scheduleSnapshot.registeredIds) editSchedule(item.id)
                     else controller.navigate("$DiscoveryEdit/${Uri.encode(item.id)}") { launchSingleTop = true }
                 },
-                onArchive = if (item.id in archivedIds) null else ({
-                    if (controller.currentBackStackEntry == detailEntry) {
-                        archivedIds = discoveryStore.archive(item.id)
-                        controller.popBackStack(MainTab.Today.route, inclusive = false)
+                onDelete = {
+                    if (controller.currentBackStackEntry == detailEntry && discoveryStore.deleteDiscovery(item.id)) {
+                        refreshTrash()
+                        controller.popBackStack()
                     }
-                }),
-                onRestore = if (item.id !in archivedIds) null else ({
-                    if (controller.currentBackStackEntry == detailEntry && item.id in archivedIds) {
-                        archivedIds = discoveryStore.restore(item.id)
-                        val filter = if (item.id in registrations) DiscoveryFilter.Registered else DiscoveryFilter.New
-                        controller.navigate("$DiscoveryList?$DiscoveryFilterKey=${filter.name}") {
-                            popUpTo(MainTab.Today.route)
-                            launchSingleTop = true
-                        }
-                        scope.launch { discoverySnackbar.showSnackbar("보관을 해제했어요.") }
-                    }
-                }),
+                },
             )
         }
         composable("$DiscoveryEdit/{$DiscoveryId}") { editEntry ->
             val id = editEntry.arguments?.getString(DiscoveryId)?.let(::canonicalDiscoveryId)
-            val item = discoveryEntries.firstOrNull { it.item.id == id }?.item ?: return@composable
+            val item = discoveryEntries.firstOrNull { it.item.id == id }?.item
+                ?: return@composable SkipUnavailableDestination(controller, editEntry)
             DiscoveryEditScreen(
                 item = item,
                 onBack = { controller.popBackStack() },
@@ -413,22 +447,19 @@ internal fun SynapseNavigation(
         }
         composable("$DiscoveryRegistration/{$DiscoveryId}") { registrationEntry ->
             val id = registrationEntry.arguments?.getString(DiscoveryId)?.let(::canonicalDiscoveryId)
-            val item = discoveryEntries.firstOrNull { it.item.id == id }?.item ?: return@composable
+            val item = discoveryEntries.firstOrNull { it.item.id == id }?.item
+                ?: return@composable SkipUnavailableDestination(controller, registrationEntry)
             DiscoveryRegistrationScreen(
                 item = item,
-                registered = item.id in registrations,
+                registered = item.id in scheduleSnapshot.registeredIds,
                 onBack = { controller.popBackStack() },
                 onSave = { event, reminder ->
                     if (controller.currentBackStackEntry == registrationEntry) {
-                        val savedEvent = discoveryStore.register(item.id, event, reminder)
-                        registrations = discoveryStore.registeredEvents()
+                        val savedEvent = discoveryStore.register(item.id, event, reminder, item.source)
                         refreshScheduleReminder(item.id)
                         scheduleFocus = savedEvent.date.toEpochDay()
-                        controller.navigate(MainTab.Schedule.route) {
-                            popUpTo(MainTab.Today.route)
-                            launchSingleTop = true
-                            restoreState = true
-                        }
+                        controller.popBackStack("$DiscoveryDetail/{$DiscoveryId}", inclusive = true)
+                        selectTab(MainTab.Schedule)
                     }
                 },
             )
@@ -456,7 +487,8 @@ internal fun SynapseNavigation(
         }
         composable("$ScheduleDetail/{$DiscoveryId}") { scheduleEntry ->
             val id = scheduleEntry.arguments?.getString(DiscoveryId)?.let(::canonicalDiscoveryId)
-            val schedule = schedules.firstOrNull { it.id == id } ?: return@composable
+            val schedule = scheduleSnapshot.entries.firstOrNull { it.id == id }
+                ?: return@composable SkipUnavailableDestination(controller, scheduleEntry)
             ScheduleDetailScreen(
                 snackbarHostState = scheduleSnackbar,
                 event = schedule.event,
@@ -467,9 +499,7 @@ internal fun SynapseNavigation(
                 onDelete = {
                     if (controller.currentBackStackEntry == scheduleEntry && discoveryStore.deleteSchedule(schedule.id)) {
                         reminders.cancel(schedule.id)
-                        registrations = discoveryStore.registeredEvents()
-                        schedules = discoveryStore.schedules()
-                        archivedIds = discoveryStore.archivedIds()
+                        refreshTrash()
                         controller.popBackStack()
                     }
                 },
@@ -477,14 +507,14 @@ internal fun SynapseNavigation(
         }
         composable("$ScheduleEdit/{$DiscoveryId}") { editEntry ->
             val id = editEntry.arguments?.getString(DiscoveryId)?.let(::canonicalDiscoveryId)
-            val schedule = schedules.firstOrNull { it.id == id } ?: return@composable
+            val schedule = scheduleSnapshot.entries.firstOrNull { it.id == id }
+                ?: return@composable SkipUnavailableDestination(controller, editEntry)
             ScheduleEditScreen(
                 event = schedule.event,
                 reminder = schedule.reminder?.option ?: ReminderOption.None,
                 onBack = { controller.popBackStack() },
                 onSave = { event, reminder ->
                     if (controller.currentBackStackEntry == editEntry && discoveryStore.updateSchedule(schedule.id, event, reminder)) {
-                        registrations = discoveryStore.registeredEvents()
                         refreshScheduleReminder(schedule.id)
                         if (event.date != schedule.event.date) scheduleFocus = event.date.toEpochDay()
                         controller.popBackStack()
@@ -495,12 +525,29 @@ internal fun SynapseNavigation(
     }
 }
 
+private fun NavHostController.backFrom(entry: NavBackStackEntry) {
+    if (currentBackStackEntry != entry) return
+    if (previousBackStackEntry != null) {
+        popBackStack()
+    } else if (entry.destination.route != MainTab.Today.route) {
+        navigate(MainTab.Today.route) {
+            popUpTo(entry.destination.id) { inclusive = true }
+            launchSingleTop = true
+        }
+    }
+}
+
+@Composable
+private fun SkipUnavailableDestination(controller: NavHostController, entry: NavBackStackEntry) {
+    LaunchedEffect(controller, entry) { controller.backFrom(entry) }
+}
+
 @Composable
 internal fun BottomBar(selectedTab: MainTab, onSelect: (MainTab) -> Unit) {
     Surface(color = MaterialTheme.colorScheme.surface) {
         Column(Modifier.navigationBarsPadding()) {
             HorizontalDivider(color = synapseColor(Color(0xFFE6E9F6), Color(0xFF373C55)), thickness = 1.dp)
-            Row(Modifier.fillMaxWidth().height(54.dp)) {
+            Row(Modifier.fillMaxWidth().height(64.dp)) {
                 MainTab.entries.forEach { tab ->
                     val isSelected = tab == selectedTab
                     val tint = if (isSelected) Color(0xFF5B6BD6) else synapseColor(Color(0xFF656B80), Color(0xFFB6BDD3))
@@ -508,7 +555,7 @@ internal fun BottomBar(selectedTab: MainTab, onSelect: (MainTab) -> Unit) {
                         onClick = { onSelect(tab) },
                         modifier = Modifier.weight(1f).fillMaxHeight()
                             .semantics { selected = isSelected },
-                        contentPadding = PaddingValues(0.dp),
+                        contentPadding = PaddingValues(bottom = 4.dp),
                     ) {
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,

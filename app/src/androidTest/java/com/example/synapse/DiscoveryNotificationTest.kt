@@ -68,7 +68,7 @@ class DiscoveryNotificationTest {
                 it.notification.extras.getCharSequence(Notification.EXTRA_TEXT)?.contains(onTitle) == true
             }
             if (arguments.getString("leaveNotification") != "true") postedTag = posted.tag
-            assertEquals("새로운 일정을 발견했어요!", posted.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
+            assertEquals("쓰윽 · 새로운 일정을 발견했어요!", posted.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString())
             assertNotNull(posted.notification.contentIntent)
         } finally {
             postedTag?.let { manager.cancel(it, 0) }

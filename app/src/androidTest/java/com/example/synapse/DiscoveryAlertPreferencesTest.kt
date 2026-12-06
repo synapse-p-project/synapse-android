@@ -7,7 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
-import com.example.synapse.feature.auth.accountStorageName
 import com.example.synapse.feature.discovery.DiscoveredEvent
 import com.example.synapse.feature.discovery.DiscoveryItem
 import com.example.synapse.feature.discovery.DiscoverySource
@@ -66,8 +65,6 @@ class DiscoveryAlertPreferencesTest {
             manager.cancel("${auth.id}/registered/$id", 0)
             ScheduleReminders(context, auth.id).cancel(id)
             store.deleteSchedule(id)
-            val preferences = context.getSharedPreferences(accountStorageName("discovery", auth.id), 0)
-            preferences.edit().putStringSet("archived_ids", preferences.getStringSet("archived_ids", emptySet()).orEmpty() - id).commit()
             settings.saveDiscoveryRegistrationNotificationsEnabled(oldRegistration)
             settings.saveDiscoveryNotificationPreviewEnabled(oldPreview)
         }
@@ -157,8 +154,6 @@ class DiscoveryAlertPreferencesTest {
         } finally {
             reminders.cancel(id)
             store.deleteSchedule(id)
-            val prefs = context.getSharedPreferences(accountStorageName("discovery", auth.id), 0)
-            prefs.edit().putStringSet("archived_ids", prefs.getStringSet("archived_ids", emptySet()).orEmpty() - id).commit()
             settings.saveScheduleRemindersEnabled(original)
             if (original) reminders.restore()
         }

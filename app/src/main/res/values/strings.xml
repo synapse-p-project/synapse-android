@@ -1,4 +1,9 @@
 <resources>
-    <string name="app_name">Synapse</string>
+    <string name="app_name">쓰윽</string>
     <string name="notification_channel_general">일반 알림</string>
+    <string name="branded_notification_title">%1$s · %2$s</string>
+    <string name="notification_settings_description">%1$s에서 보내는 알림을 설정할 수 있어요.</string>
+    <string name="sms_notification_access_instruction">Android 알림 접근 설정에서 %1$s을 선택한 뒤 알림 접근을 허용해 주세요.</string>
+    <string name="privacy_policy_description">%1$s의 현재 기능을 기준으로 개인정보 처리 방식을 안내합니다.</string>
+    <string name="customer_inquiry_title">%1$s 고객 문의</string>
 </resources>

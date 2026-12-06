@@ -8,6 +8,7 @@ import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.Instant
 import java.time.ZoneId
+import java.time.YearMonth
 
 internal enum class ReminderOption(val label: String, val minutes: Long?) {
     None("알림 없음", null),
@@ -76,3 +77,12 @@ internal fun todaySchedules(entries: List<ScheduleEntry>, today: LocalDate): Lis
 internal fun upcomingSchedules(entries: List<ScheduleEntry>, now: LocalDateTime): List<ScheduleEntry> =
     entries.filter { LocalDateTime.of(it.event.date, it.event.time).isAfter(now) }
         .sortedWith(compareBy({ it.event.date }, { it.event.time }))
+
+internal data class ScheduleCalendarDay(val markedDays: Set<Int>, val entries: List<ScheduleEntry>)
+
+internal fun scheduleCalendarDay(entries: List<ScheduleEntry>, date: LocalDate): ScheduleCalendarDay {
+    val month = YearMonth.from(date)
+    val markedDays = entries.asSequence().map { it.event.date }
+        .filter { YearMonth.from(it) == month }.map { it.dayOfMonth }.toSet()
+    return ScheduleCalendarDay(markedDays, todaySchedules(entries, date))
+}

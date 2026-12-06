@@ -1,11 +1,15 @@
 package com.example.synapse.feature.schedule
 
+import com.example.synapse.ui.NoticeSnackbarHost
+import com.example.synapse.ui.DiscoveryBadge
+import com.example.synapse.ui.navigation.ScreenHeader
 import com.example.synapse.ui.theme.synapseColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -54,6 +58,7 @@ internal fun ScheduleScreen(
     entries: List<ScheduleEntry>,
     focusEpochDay: Long?,
     onFocusHandled: () -> Unit,
+    onBack: () -> Unit,
     onOpenSchedule: (String) -> Unit,
     onAddSchedule: (LocalDate) -> Unit,
     snackbarHostState: SnackbarHostState,
@@ -73,26 +78,12 @@ internal fun ScheduleScreen(
     }
     val selectedDate = selectedEpochDay?.let(LocalDate::ofEpochDay) ?: today
     val month = YearMonth.from(selectedDate)
-    val schedule = remember(entries) {
-        entries.sortedWith(compareBy({ it.event.date }, { it.event.time }))
-    }
+    val calendarDay = remember(entries, selectedDate) { scheduleCalendarDay(entries, selectedDate) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            Column {
-                SnackbarHost(snackbarHostState)
-                bottomBar()
-            }
-        },
-    ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
-                .padding(horizontal = 24.dp).padding(top = 28.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(24.dp),
-        ) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("일정", Modifier.weight(1f), color = Ink, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
+        topBar = {
+            ScreenHeader("일정", onBack, action = {
                 IconButton(
                     onClick = { onAddSchedule(selectedDate) },
                     colors = IconButtonDefaults.iconButtonColors(containerColor = Lavender, contentColor = Accent),
@@ -100,7 +91,20 @@ internal fun ScheduleScreen(
                 ) {
                     Text("+", fontSize = 24.sp, fontWeight = FontWeight.Medium)
                 }
+            })
+        },
+        bottomBar = {
+            Column {
+                NoticeSnackbarHost(snackbarHostState)
+                bottomBar()
             }
+        },
+    ) { padding ->
+        Column(
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp).padding(top = 24.dp, bottom = 32.dp),
+            verticalArrangement = Arrangement.spacedBy(24.dp),
+        ) {
             Row(
                 Modifier.width(192.dp).background(Lavender, CircleShape).padding(4.dp),
             ) {
@@ -135,8 +139,9 @@ internal fun ScheduleScreen(
                 MonthCalendar(
                     month = month,
                     selectedDay = selectedDate.dayOfMonth,
-                    markedDays = schedule.filter { YearMonth.from(it.event.date) == month }.map { it.event.date.dayOfMonth }.toSet(),
+                    markedDays = calendarDay.markedDays,
                     onSelectDay = { selectedEpochDay = month.atDay(it).toEpochDay() },
+                    onAddSchedule = onAddSchedule,
                     onChangeMonth = { selectedEpochDay = month.plusMonths(it).atDay(1).toEpochDay() },
                     todayDay = today.dayOfMonth.takeIf { YearMonth.from(today) == month },
                     onToday = { selectedEpochDay = null },
@@ -146,7 +151,7 @@ internal fun ScheduleScreen(
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val suffix = if (selectedDate == today) " · 오늘" else ""
                     Text(selectedDate.format(DateLabel) + suffix, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    val items = schedule.filter { it.event.date == selectedDate }
+                    val items = calendarDay.entries
                     if (items.isEmpty()) Text("등록된 일정이 없어요.", color = Muted, fontSize = 13.sp)
                     items.forEach { entry -> ScheduleCard(entry) { onOpenSchedule(entry.id) } }
                 }
@@ -176,6 +181,7 @@ internal fun MonthCalendar(
     onToday: (() -> Unit)? = null,
     datePickerExpanded: Boolean = false,
     onOpenDatePicker: (() -> Unit)? = null,
+    onAddSchedule: ((LocalDate) -> Unit)? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -220,42 +226,72 @@ internal fun MonthCalendar(
                 }
             }
         }
-        val offset = month.atDay(1).dayOfWeek.value % 7
-        val weeks = (offset + month.lengthOfMonth() + 6) / 7
-        repeat(weeks) { week ->
-            Row(Modifier.fillMaxWidth()) {
-                repeat(7) { column ->
-                    val day = week * 7 + column - offset + 1
-                    Box(Modifier.weight(1f).height(42.dp), contentAlignment = Alignment.Center) {
-                        if (day in 1..month.lengthOfMonth()) {
-                            val active = day == selectedDay
-                            val isToday = day == todayDay
-                            Column(
-                                Modifier.fillMaxSize().semantics {
-                                    selected = active
-                                    if (isToday) contentDescription = "${day}일, 오늘"
-                                }.clickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    role = Role.Button,
-                                    onClick = { onSelectDay(day) },
-                                ),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                            ) {
-                                Box(
-                                    Modifier.size(34.dp)
-                                        .background(if (active) Accent else Color.Transparent, CircleShape)
-                                        .then(if (isToday && !active) Modifier.border(1.dp, Accent, CircleShape) else Modifier),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(day.toString(), color = if (active) Color.White else Ink, fontSize = 14.sp)
+        val weeks = remember(month) { calendarWeeks(month) }
+        key(month) {
+            weeks.forEach { week ->
+                Row(Modifier.fillMaxWidth()) {
+                    week.forEach { date ->
+                        Box(Modifier.weight(1f).height(42.dp), contentAlignment = Alignment.Center) {
+                            if (date != null) {
+                                val day = date.dayOfMonth
+                                val active = day == selectedDay
+                                val isToday = day == todayDay
+                                val interactionSource = remember { MutableInteractionSource() }
+                                val selectDay = { onSelectDay(day) }
+                                val touch = if (onAddSchedule == null) {
+                                    Modifier.clickable(
+                                        interactionSource = interactionSource,
+                                        indication = null,
+                                        role = Role.Button,
+                                        onClick = selectDay,
+                                    )
+                                } else {
+                                    val addForDate = { onAddSchedule(date) }
+                                    Modifier.combinedClickable(
+                                        interactionSource = interactionSource,
+                                        indication = null,
+                                        role = Role.Button,
+                                        onLongClickLabel = "이 날짜에 일정 추가",
+                                        onLongClick = addForDate,
+                                        onDoubleClick = addForDate,
+                                        hapticFeedbackEnabled = true,
+                                        onClick = selectDay,
+                                    )
                                 }
-                                if (day in markedDays) Spacer(Modifier.size(4.dp).background(Accent, CircleShape))
+                                Column(
+                                    Modifier.fillMaxSize().semantics {
+                                        selected = active
+                                        if (isToday) contentDescription = "${day}일, 오늘"
+                                    }.then(touch),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Box(
+                                        Modifier.size(34.dp)
+                                            .background(if (active) Accent else Color.Transparent, CircleShape)
+                                            .then(if (isToday && !active) Modifier.border(1.dp, Accent, CircleShape) else Modifier),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(day.toString(), color = if (active) Color.White else Ink, fontSize = 14.sp)
+                                    }
+                                    if (day in markedDays) Spacer(Modifier.size(4.dp).background(Accent, CircleShape))
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+internal fun calendarWeeks(month: YearMonth): List<List<LocalDate?>> {
+    val offset = month.atDay(1).dayOfWeek.value % 7
+    val daysInMonth = month.lengthOfMonth()
+    val weekCount = (offset + daysInMonth + 6) / 7
+    return List(weekCount) { week ->
+        List(7) { column ->
+            val day = week * 7 + column - offset + 1
+            if (day in 1..daysInMonth) month.atDay(day) else null
         }
     }
 }
@@ -277,7 +313,9 @@ private fun ScheduleCard(item: ScheduleEntry, onClick: () -> Unit) {
                 Text(subtitle, color = Muted, fontSize = 12.sp)
             }
             val source = item.displaySource
-            if (source != null) {
+            if (source == "AI 발견") {
+                DiscoveryBadge(source, Modifier.widthIn(max = 116.dp))
+            } else if (source != null) {
                 val isSms = source == "SMS"
                 val badge = if (isSms) {
                     Modifier.background(synapseColor(Color(0xFFE4F5F1), Color(0xFF193B36)), CircleShape)

@@ -5,9 +5,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 internal enum class EmailCheck { Unchecked, Available, Taken }
 internal enum class EmailProof { Unsent, Sent, Confirmed }
@@ -74,6 +77,8 @@ internal class AuthUiState {
         internal set
     var registration by mutableStateOf(RegistrationDraft())
         internal set
+    var registrationComplete by mutableStateOf(false)
+        internal set
     var resetEmail by mutableStateOf("")
         internal set
     var resetComplete by mutableStateOf(false)
@@ -92,8 +97,21 @@ internal class AuthViewModel(
     private val repository: AuthRepository,
     private val elapsedTime: () -> Long = SystemClock::elapsedRealtime,
 ) : ViewModel() {
+    // A new activity session starts at Login instead of restoring a stale public route.
+    val publicNavigationKey = UUID.randomUUID().toString()
     val state = AuthUiState()
     val user: AuthUser? get() = (state.session as? AuthSessionState.SignedIn)?.user
+
+    internal var accountOwner = newAccountOwner()
+        private set
+
+    private fun newAccountOwner() = object : ViewModelStoreOwner {
+        override val viewModelStore = ViewModelStore()
+    }
+
+    override fun onCleared() {
+        accountOwner.viewModelStore.clear()
+    }
 
     init { restoreSession() }
 
@@ -168,9 +186,10 @@ internal class AuthViewModel(
     fun register() {
         val draft = state.registration
         if (!draft.canRegister) return
-        request(call = { repository.register(draft.name.trim(), draft.email.trim(), draft.password) }) { signedIn ->
+        request(call = { repository.register(draft.name.trim(), draft.email.trim(), draft.password) }) {
             clearPublicForms()
-            state.session = sessionFor(signedIn)
+            state.session = AuthSessionState.SignedOut
+            state.registrationComplete = true
         }
     }
 
@@ -238,6 +257,8 @@ internal class AuthViewModel(
     }
 
     private fun endSession(call: suspend () -> AuthResult<Unit>) = request(call = call) {
+        accountOwner.viewModelStore.clear()
+        accountOwner = newAccountOwner()
         clearPublicForms()
         state.name = ""
         state.passwordChange = PasswordChange()
@@ -250,6 +271,7 @@ internal class AuthViewModel(
         state.loginEmail = ""
         state.loginPassword = ""
         state.registration = RegistrationDraft()
+        state.registrationComplete = false
         state.resetEmail = ""
         state.resetComplete = false
     }

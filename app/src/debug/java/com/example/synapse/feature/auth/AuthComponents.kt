@@ -1,5 +1,6 @@
 package com.example.synapse.feature.auth
 
+import com.example.synapse.ui.navigation.ScreenHeader
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -37,9 +38,10 @@ internal fun AuthPage(
     title: String?,
     onBack: (() -> Unit)? = null,
     centerContent: Boolean = false,
+    compactSpacing: Boolean = false,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    BackHandler { onBack?.invoke() }
+    BackHandler(enabled = onBack != null) { onBack?.invoke() }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -47,22 +49,24 @@ internal fun AuthPage(
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding), horizontalAlignment = Alignment.CenterHorizontally) {
             if (title != null) {
-                Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
-                    Text(title, style = SettingsTextStyle, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    if (onBack != null) {
-                        IconButton(onClick = onBack, modifier = Modifier.align(Alignment.CenterStart).padding(start = 8.dp)) {
-                            AuthIcon("back", "뒤로 가기")
-                        }
+                if (onBack != null) {
+                    ScreenHeader(title, onBack, includeStatusBar = false)
+                } else {
+                    Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
+                        Text(title, style = SettingsTextStyle, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
+            val bodyPadding = if (compactSpacing) 8.dp else 16.dp
+            val topPadding = if (title != null && onBack != null) bodyPadding - 4.dp else bodyPadding
             BoxWithConstraints(Modifier.widthIn(max = 520.dp).fillMaxWidth().weight(1f)) {
                 Column(
                     Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                         .heightIn(min = if (centerContent) maxHeight else 0.dp)
-                        .padding(horizontal = 24.dp, vertical = 16.dp),
+                        .padding(start = 24.dp, top = topPadding, end = 24.dp, bottom = bodyPadding),
                     verticalArrangement = Arrangement.spacedBy(
-                        14.dp, if (centerContent) Alignment.CenterVertically else Alignment.Top,
+                        if (compactSpacing) 8.dp else 14.dp,
+                        if (centerContent) Alignment.CenterVertically else Alignment.Top,
                     ),
                     content = content,
                 )
@@ -170,10 +174,6 @@ internal fun AuthIcon(
         fun line(x: Float, y: Float, endX: Float, endY: Float) =
             drawLine(tint, point(x, y), point(endX, endY), stroke.width)
         when (icon) {
-            "back" -> {
-                line(.65f, .23f, .36f, .5f)
-                line(.36f, .5f, .65f, .77f)
-            }
             "lock" -> {
                 drawArc(tint, 180f, 180f, false, point(.3f, .15f), Size(size.width * .4f, size.height * .5f), style = stroke)
                 drawRoundRect(tint, point(.2f, .4f), Size(size.width * .6f, size.height * .44f),

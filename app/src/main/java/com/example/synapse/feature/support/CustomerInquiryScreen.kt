@@ -1,5 +1,7 @@
 package com.example.synapse.feature.support
 
+import androidx.compose.ui.res.stringResource
+import com.example.synapse.R
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -80,7 +82,7 @@ internal fun CustomerInquiryScreen(
 
     when (state.page) {
         InquiryPage.Form -> InquiryForm(viewModel, state, isDebugBuild, requestBack)
-        InquiryPage.Success -> InquirySuccess(state.receiptId.orEmpty(), state.isDevelopmentMock, onBack, onReturnToSettings)
+        InquiryPage.Success -> InquirySuccess(state.receiptId.orEmpty(), state.isDevelopmentMock, requestBack, onReturnToSettings)
         InquiryPage.Failure -> InquiryFailure(state.submissionMessage, requestBack, viewModel::submit)
     }
 }
@@ -98,7 +100,7 @@ private fun InquiryForm(
     }
 
     DiscoveryPage(
-        title = "고객 문의",
+        title = stringResource(R.string.customer_inquiry_title, stringResource(R.string.app_name)),
         onBack = onBack,
         actions = {
             if (!isDebugBuild) {

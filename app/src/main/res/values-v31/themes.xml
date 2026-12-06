@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Synapse.Starting" parent="Theme.Synapse">
+        <item name="android:windowBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
+    </style>
+</resources>

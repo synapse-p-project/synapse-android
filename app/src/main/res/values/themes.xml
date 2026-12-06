@@ -2,4 +2,7 @@
 <resources>
 
     <style name="Theme.Synapse" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.Synapse.Starting" parent="Theme.Synapse">
+        <item name="android:windowBackground">@drawable/legacy_starting_window</item>
+    </style>
 </resources>

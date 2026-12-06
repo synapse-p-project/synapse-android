@@ -1,5 +1,6 @@
 package com.example.synapse.feature.auth
 
+import com.example.synapse.feature.schedule.rememberDiscardableBack
 import android.os.SystemClock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -33,14 +34,16 @@ internal fun LoginScreen(model: AuthViewModel, openRegister: () -> Unit, openRes
     val state = model.state
     val addressValid = AuthValidation.email(state.loginEmail)
     val passwordValid = AuthValidation.loginPassword(state.loginPassword)
-    AuthPage(title = null, centerContent = true) {
+    AuthPage(title = null, centerContent = true, compactSpacing = true) {
         Column(
-            Modifier.fillMaxWidth().padding(bottom = 10.dp),
+            Modifier.fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
+            Image(painterResource(R.drawable.login_logo), contentDescription = null, modifier = Modifier.size(88.dp))
+            Spacer(Modifier.height(16.dp))
             Text("로그인", style = SettingsTextStyle, fontSize = 32.sp, lineHeight = 40.sp,
                 fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(6.dp))
             Text("중요한 일정을 놓치지 마세요.", style = SettingsTextStyle,
                 fontSize = 18.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         }
@@ -84,6 +87,23 @@ internal fun RegistrationScreen(model: AuthViewModel, onBack: () -> Unit, openPo
     val state = model.state
     val draft = state.registration
     val enabled = !state.busy
+    val requestBack = rememberDiscardableBack(
+        !state.registrationComplete && (
+            draft.name.isNotEmpty() || draft.email.isNotEmpty() || draft.password.isNotEmpty() ||
+                draft.confirmation.isNotEmpty() || draft.policies.isNotEmpty()
+        ),
+        onBack,
+    )
+    if (state.registrationComplete) {
+        AuthPage("회원가입", onBack, centerContent = true) {
+            AuthHeading(
+                "회원가입이 완료되었어요.", "로그인 후 서비스를 이용해 주세요.",
+                ::SettingsSuccessBadge, itemSpacing = 16.dp,
+            )
+            AuthButton("로그인하기", enabled, onBack)
+        }
+        return
+    }
     var now by remember(draft.resendAt) { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(draft.resendAt) {
         while (now < draft.resendAt) {
@@ -93,7 +113,7 @@ internal fun RegistrationScreen(model: AuthViewModel, onBack: () -> Unit, openPo
     }
     val seconds = ((draft.resendAt - now + 999) / 1000).coerceAtLeast(0)
     val validEmail = AuthValidation.email(draft.email)
-    AuthPage("회원가입", { if (enabled) onBack() }) {
+    AuthPage("회원가입", { if (enabled) requestBack() }) {
         Column(Modifier.fillMaxWidth().padding(bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SettingsDescription("개발용 Mock · 중복 확인, 이메일 인증 및 가입을 기기에서만 테스트해요.")
             AuthField("이름", draft.name, { model.editRegistration(draft.update(name = it)) },
@@ -235,7 +255,8 @@ internal fun mismatch(password: String, confirmation: String): String? =
 @Composable
 internal fun PasswordResetScreen(model: AuthViewModel, onBack: () -> Unit) {
     val state = model.state
-    AuthPage("비밀번호 찾기", { if (!state.busy) onBack() }, centerContent = state.resetComplete) {
+    val requestBack = rememberDiscardableBack(!state.resetComplete && state.resetEmail.isNotEmpty(), onBack)
+    AuthPage("비밀번호 찾기", { if (!state.busy) requestBack() }, centerContent = state.resetComplete) {
         if (state.resetComplete) {
             AuthHeading(
                 "재설정 요청 테스트가 완료되었어요.", state.resetEmail,

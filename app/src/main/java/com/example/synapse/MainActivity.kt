@@ -15,7 +15,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import com.example.synapse.feature.settings.SettingsPreferences
+import com.example.synapse.feature.settings.ThemePreferences
 import com.example.synapse.feature.schedule.canScheduleExactReminders
 import com.example.synapse.feature.settings.NotificationDestination
 import com.example.synapse.feature.settings.NotificationTarget
@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
     private var exactAlarmAvailability by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        setTheme(R.style.Theme_Synapse)
         super.onCreate(savedInstanceState)
         val notification = if (savedInstanceState == null) {
             intent.notificationTarget()
@@ -53,7 +54,7 @@ class MainActivity : ComponentActivity() {
         registerAppNotificationChannel(this)
         registerScheduleNotificationChannel(this)
         enableEdgeToEdge()
-        val settings = SettingsPreferences(this)
+        val settings = ThemePreferences(this)
         setContent {
             var theme by remember { mutableStateOf(settings.theme()) }
             val darkTheme = theme.isDark(isSystemInDarkTheme())

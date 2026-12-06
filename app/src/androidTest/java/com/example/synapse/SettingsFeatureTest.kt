@@ -14,6 +14,7 @@ import com.example.synapse.feature.discovery.DiscoveryStore
 import com.example.synapse.feature.discovery.hasSmsNotificationAccess
 import com.example.synapse.feature.schedule.ScheduleReminders
 import com.example.synapse.feature.settings.SettingsPreferences
+import com.example.synapse.feature.settings.ThemePreferences
 import com.example.synapse.feature.settings.ThemePreference
 import java.io.File
 import org.junit.Before
@@ -31,7 +32,7 @@ class SettingsFeatureTest {
 
     @Test
     fun darkThemeKeepsNewSettingsReadableAndRestoresTheOriginalTheme() {
-        val settings = SettingsPreferences(compose.activity)
+        val settings = ThemePreferences(compose.activity)
         val previous = settings.theme()
         try {
             compose.onNodeWithText("설정").performClick()

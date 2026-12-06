@@ -1,5 +1,6 @@
 package com.example.synapse.feature.today
 
+import com.example.synapse.ui.DiscoveryBadge
 import com.example.synapse.ui.theme.synapseColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -19,8 +20,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalInspectionMode
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -31,13 +30,13 @@ import androidx.compose.ui.unit.sp
 import com.example.synapse.ui.theme.SynapseTheme
 import com.example.synapse.ui.navigation.BottomBar
 import com.example.synapse.ui.navigation.MainTab
+import com.example.synapse.feature.discovery.DiscoverySource
 import com.example.synapse.feature.schedule.SampleSchedules
 import com.example.synapse.feature.schedule.ScheduleEntry
 import com.example.synapse.feature.schedule.todaySchedules
 import com.example.synapse.ui.rememberDeviceDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
-import kotlinx.coroutines.launch
 
 private val Accent = Color(0xFF5B6BD6)
 private val Ink: Color
@@ -60,36 +59,33 @@ private val TodayDateLabel = DateTimeFormatter.ofPattern("M월 d일 EEEE", Local
 @Composable
 internal fun TodayScreen(
     bottomBar: @Composable () -> Unit = { BottomBar(MainTab.Today) {} },
-    discoveryCount: Int = 1,
+    discoveryCount: Int = 0,
     onOpenDiscovery: () -> Unit = {},
-    onOpenArchive: () -> Unit = {},
-    entries: List<ScheduleEntry> = SampleSchedules,
+    entries: List<ScheduleEntry> = emptyList(),
     onOpenSchedule: (String) -> Unit = {},
     onOpenScheduleTab: () -> Unit = {},
-    onOpenSmsSettings: () -> Unit = {},
+    onOpenDiscoveryCategory: (DiscoverySource?) -> Unit = {},
 ) {
     val date = if (LocalInspectionMode.current) SampleSchedules.first().event.date else rememberDeviceDate()
     val events = remember(entries, date) { todaySchedules(entries, date) }
-    val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-    Scaffold(containerColor = MaterialTheme.colorScheme.background, snackbarHost = { SnackbarHost(snackbar) }, bottomBar = bottomBar) { padding ->
+    Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = bottomBar) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(top = 28.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(style = ReferenceTextStyle, text = "오늘", color = Ink, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
                     Text(style = ReferenceTextStyle, text = date.format(TodayDateLabel), color = Muted, fontSize = 12.sp, lineHeight = 20.sp)
                 }
-                DiscoveryCard(discoveryCount, onOpenDiscovery, onOpenArchive)
+                DiscoveryCard(discoveryCount, onOpenDiscovery)
             }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionTitle("카테고리")
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Category("일정", "calendar", Accent, Lavender, Modifier.weight(1f), onOpenScheduleTab)
-                    Category("SMS", "message", synapseColor(Color(0xFF2E9E8A), Color(0xFF63C8B6)), synapseColor(Color(0xFFE4F5F1), Color(0xFF193B36)), Modifier.weight(1f), onOpenSmsSettings)
+                    Category("AI 발견", "spark", Accent, Lavender, Modifier.weight(1f)) { onOpenDiscoveryCategory(null) }
                     Category("카카오톡", "chat", Color(0xFFD9A912), synapseColor(Color(0xFFFFF6D6), Color(0xFF3E3421)), Modifier.weight(1f)) {
-                        if (snackbar.currentSnackbarData == null) {
-                            scope.launch { snackbar.showSnackbar("카카오톡 화면은 준비 중입니다.") }
-                        }
+                        onOpenDiscoveryCategory(DiscoverySource.KakaoTalk)
+                    }
+                    Category("SMS", "message", synapseColor(Color(0xFF2E9E8A), Color(0xFF63C8B6)), synapseColor(Color(0xFFE4F5F1), Color(0xFF193B36)), Modifier.weight(1f)) {
+                        onOpenDiscoveryCategory(DiscoverySource.Sms)
                     }
                 }
             }
@@ -138,8 +134,8 @@ private fun SectionTitle(label: String) { Text(style = ReferenceTextStyle, text 
 // The first SVG frame is 280.8 x 607.68 at 72% scale (390 x 844 logical units).
 // Its AI card is 342 x 152, with 24-unit corners and 16-unit inner side padding.
 @Composable
-private fun DiscoveryCard(count: Int, onOpen: () -> Unit, onOpenArchive: () -> Unit) {
-    Surface(onClick = onOpen, color = Lavender, shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, synapseColor(Color(0xFFDDE2F8), Color(0xFF373C55)))) {
+private fun DiscoveryCard(count: Int, onOpen: () -> Unit) {
+    Surface(color = Lavender, shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, synapseColor(Color(0xFFDDE2F8), Color(0xFF373C55)))) {
         Box(Modifier.fillMaxWidth()) {
             Canvas(Modifier.matchParentSize()) {
                 // The two clipped decorative circles retain the SVG's radius and edge offsets.
@@ -158,13 +154,10 @@ private fun DiscoveryCard(count: Int, onOpen: () -> Unit, onOpenArchive: () -> U
                 Text(style = ReferenceTextStyle, text = if (count == 0) "새로 발견한 정보가 없어요" else "중요한 일정과 할 일을\n대화에서 정리했어요.", color = Ink, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, minLines = 2)
                 Spacer(Modifier.height(12.dp))
                 CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                    Button(onClick = if (count == 0) onOpenArchive else onOpen, modifier = Modifier.fillMaxWidth().height(36.dp), shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surface, contentColor = Accent), contentPadding = PaddingValues(0.dp)) {
-                        Text(style = ReferenceTextStyle, text = if (count == 0) "보관함 보기" else "발견한 정보 ${count}개 확인", fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
+                    Button(onClick = onOpen, modifier = Modifier.fillMaxWidth().height(36.dp), shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surface, contentColor = Accent), contentPadding = PaddingValues(0.dp)) {
+                        Text(style = ReferenceTextStyle, text = if (count == 0) "AI 발견 보기" else "발견한 정보 ${count}개 확인", fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-            }
-            IconButton(onClick = onOpenArchive, modifier = Modifier.align(Alignment.TopEnd).padding(top = 2.dp, end = 4.dp).size(48.dp)) {
-                LineIcon("archive", Muted, Modifier.size(16.dp).semantics { contentDescription = "보관함 열기" })
             }
         }
     }
@@ -184,7 +177,6 @@ private fun Category(label: String, icon: String, tint: Color, background: Color
 private fun TimelineRow(entry: ScheduleEntry, isFirst: Boolean, isLast: Boolean, onClick: () -> Unit) {
     val cardSurface = MaterialTheme.colorScheme.surface
     val timelineOutline = Outline
-    val badgeHighlight = Lavender
     val event = entry.event
     Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.width(40.dp)) {
@@ -217,22 +209,7 @@ private fun TimelineRow(entry: ScheduleEntry, isFirst: Boolean, isLast: Boolean,
                         fontWeight = FontWeight.SemiBold,
                     )
                 } else if (entry.source == "AI 발견") {
-                    Box(Modifier.width(51.dp).height(24.dp)) {
-                        Canvas(Modifier.matchParentSize()) {
-                            drawRoundRect(
-                                brush = Brush.linearGradient(
-                                    listOf(badgeHighlight, Accent),
-                                    start = Offset.Zero,
-                                    end = Offset(18.46.dp.toPx(), 39.33.dp.toPx())
-                                ),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(12.dp.toPx())
-                            )
-                        }
-                        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                            LineIcon("spark", Color.White, Modifier.size(12.dp))
-                            Text(style = ReferenceTextStyle, text = "AI", color = Color.White, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
+                    DiscoveryBadge("AI", Modifier.widthIn(max = 88.dp))
                 }
             }
         }
@@ -255,6 +232,9 @@ private val iconOutlines = mapOf(
         "M78.9628 141.681L79.8752 144.13L82.3244 145.042L79.8752 145.955L78.9628 148.404L78.0503 145.955L75.6011 145.042L78.0503 144.13L78.9628 141.681Z" to 0.96048f,
         "M82.8046 147.443V148.644M82.8046 148.644V149.845M82.8046 148.644H81.604M82.8046 148.644H84.0052" to 0.96048f,
     )),
+    "calendar-check" to IconOutline(0f, 0f, 24f, listOf(
+        "M5 5H19Q21 5 21 7V19Q21 21 19 21H5Q3 21 3 19V7Q3 5 5 5ZM8 3V7M16 3V7M3 10H21M8.5 15L11 17.5L15.5 13" to 1.75f,
+    )),
     "calendar" to IconOutline(90.96f, 283.52f, 12.96f, listOf(
         "M94.2001 286.22H100.68C101.575 286.22 102.3 286.945 102.3 287.84V293.24C102.3 294.134 101.575 294.86 100.68 294.86H94.2001C93.3054 294.86 92.5801 294.134 92.5801 293.24V287.84C92.5801 286.945 93.3054 286.22 94.2001 286.22Z" to 1.08f,
         "M95.2801 285.14V287.3M99.6001 285.14V287.3M92.5801 288.92H102.3" to 1.08f,
@@ -272,9 +252,6 @@ private val iconOutlines = mapOf(
         "M270.721 604.941H276.663M280.624 604.941H281.285M270.721 611.544H271.381M275.342 611.544H281.285" to 1.32048f,
         "M280.294 604.942C280.294 605.853 279.555 606.592 278.644 606.592C277.732 606.592 276.993 605.853 276.993 604.942C276.993 604.03 277.732 603.291 278.644 603.291C279.555 603.291 280.294 604.03 280.294 604.942Z" to 1.32048f,
         "M275.012 611.544C275.012 612.456 274.273 613.195 273.362 613.195C272.45 613.195 271.711 612.456 271.711 611.544C271.711 610.633 272.45 609.894 273.362 609.894C274.273 609.894 275.012 610.633 275.012 611.544Z" to 1.32048f,
-    )),
-    "archive" to IconOutline(0f, 0f, 16f, listOf(
-        "M1.5 2.5H14.5V6H1.5Z M3 6V13.5H13V6 M6.25 8.5H9.75" to 1.25f,
     )),
     "pin" to IconOutline(115.44f, 398.24f, 8.64f, listOf(
         "M119.763 406.555C119.763 406.555 122.495 404.135 122.495 402.262C122.495 401.537 122.207 400.843 121.695 400.33C121.182 399.818 120.487 399.53 119.763 399.53C119.038 399.53 118.344 399.818 117.831 400.33C117.319 400.843 117.031 401.537 117.031 402.262C117.031 404.135 119.763 406.555 119.763 406.555Z" to 0.78048f,
@@ -303,4 +280,4 @@ internal fun LineIcon(kind: String, tint: Color, modifier: Modifier) {
 
 @Preview(name = "Pixel 7 · 오늘", showBackground = true, widthDp = 412, heightDp = 915)
 @Composable
-private fun TodayPreview() { SynapseTheme(darkTheme = false) { TodayScreen() } }
+private fun TodayPreview() { SynapseTheme(darkTheme = false) { TodayScreen(discoveryCount = 1, entries = SampleSchedules) } }

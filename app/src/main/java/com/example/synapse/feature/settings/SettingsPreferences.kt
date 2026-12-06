@@ -31,10 +31,8 @@ internal enum class ThemePreference(val key: String, val label: String) {
     }
 }
 
-internal class SettingsPreferences(context: Context, accountId: String? = null) {
+internal class SettingsPreferences(context: Context, accountId: String) {
     private val preferences = context.getSharedPreferences(accountStorageName("app_settings", accountId), Context.MODE_PRIVATE)
-
-    fun theme(): ThemePreference = ThemePreference.fromKey(preferences.getString("theme", null))
 
     fun discoveryNotificationsEnabled(): Boolean = preferences.getBoolean("discovery_notifications", true)
 
@@ -73,6 +71,12 @@ internal class SettingsPreferences(context: Context, accountId: String? = null) 
     fun saveKakaoDiscoveryNotificationsEnabled(enabled: Boolean) {
         preferences.edit().putBoolean("kakao_discovery_notifications", enabled).apply()
     }
+}
+
+internal class ThemePreferences(context: Context) {
+    private val preferences = context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+
+    fun theme(): ThemePreference = ThemePreference.fromKey(preferences.getString("theme", null))
 
     fun saveTheme(theme: ThemePreference) {
         preferences.edit().putString("theme", theme.key).apply()

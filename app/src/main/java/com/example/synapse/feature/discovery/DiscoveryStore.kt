@@ -10,6 +10,7 @@ import com.example.synapse.feature.schedule.ScheduleEntry
 import com.example.synapse.feature.schedule.ReminderOption
 import com.example.synapse.feature.schedule.ScheduleReminder
 import java.security.MessageDigest
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
@@ -58,11 +59,16 @@ internal enum class DiscoverySource(val label: String, val icon: String, val isF
 
 internal const val MeetingDiscoveryId = "meeting"
 private const val LegacyDebugMeetingId = "debug_meeting"
-private const val ArchivedIdsKey = "archived_ids"
+private const val TrashedDiscoveryIdsKey = "trashed_discovery_ids"
+private const val TrashedScheduleIdsKey = "trashed_schedule_ids"
+private const val PendingSmsCleanupKey = "pending_trashed_sms_cleanup"
+private const val DeletedDiscoveryIdsKey = "deleted_discovery_ids"
+private const val LegacyArchivedIdsKey = "archived_ids"
 private const val LegacyMeetingArchiveKey = "meeting_archived"
 private const val RegistrationIdsKey = "registration_ids"
 private const val ManualScheduleIdsKey = "manual_schedule_ids"
 private const val EditedDiscoveryIdsKey = "edited_discovery_ids"
+private const val SavedFixtureVisibilityKey = "restored_test_discovery"
 private const val DeletedSeedsKey = "deleted_schedule_seeds"
 private const val LegacyRegistrationKey = "meeting_registration"
 private const val TestMessageIdsKey = "test_message_ids"
@@ -90,37 +96,67 @@ internal fun canonicalDiscoveryId(id: String): String =
     if (id == LegacyDebugMeetingId) MeetingDiscoveryId else id
 
 internal enum class DiscoveryStatus {
-    New, Registered, Archived,
+    New, Registered,
 }
 
-internal data class DiscoveryListEntry(val item: DiscoveryItem, val status: DiscoveryStatus)
+internal enum class TrashKind(val label: String, val idsKey: String) {
+    Discovery("발견 정보", TrashedDiscoveryIdsKey),
+    Schedule("등록 일정", TrashedScheduleIdsKey),
+}
+
+internal data class TrashKey(val kind: TrashKind, val id: String)
+
+internal data class TrashEntry(
+    val key: TrashKey,
+    val details: ExtractedSchedule,
+    val source: DiscoverySource?,
+    val sourceLabel: String,
+    val deletedAt: Instant?,
+)
+
+internal fun trashForSource(entries: List<TrashEntry>, source: DiscoverySource?): List<TrashEntry> =
+    entries.filter { source == null || it.source == source }
+
+internal data class DiscoveryListEntry(
+    val item: DiscoveryItem,
+    val status: DiscoveryStatus,
+    val scheduleInTrash: Boolean = false,
+)
 
 internal fun discoveryListEntries(
     items: List<DiscoveryItem>,
-    archivedIds: Set<String>,
+    hiddenIds: Set<String>,
     registeredIds: Set<String>,
     edits: Map<String, DiscoveredEvent> = emptyMap(),
+    trashedScheduleIds: Set<String> = emptySet(),
 ): List<DiscoveryListEntry> {
-    val archived = archivedIds.mapTo(mutableSetOf(), ::canonicalDiscoveryId)
     val registered = registeredIds.mapTo(mutableSetOf(), ::canonicalDiscoveryId)
-    return items.sortedByDescending { it.discoveredAt }.distinctBy { canonicalDiscoveryId(it.id) }.map { item ->
-        val id = canonicalDiscoveryId(item.id)
-        val status = when (id) {
-            in archived -> DiscoveryStatus.Archived
-            in registered -> DiscoveryStatus.Registered
-            else -> DiscoveryStatus.New
+    return items.filterNot { canonicalDiscoveryId(it.id) in hiddenIds }
+        .sortedByDescending { it.discoveredAt }.distinctBy { canonicalDiscoveryId(it.id) }.map { item ->
+            val id = canonicalDiscoveryId(item.id)
+            val status = if (id in registered) DiscoveryStatus.Registered else DiscoveryStatus.New
+            DiscoveryListEntry(
+                item.copy(id = id, editedEvent = edits[id] ?: item.editedEvent),
+                status,
+                scheduleInTrash = id in trashedScheduleIds,
+            )
         }
-        DiscoveryListEntry(item.copy(id = id, editedEvent = edits[id] ?: item.editedEvent), status)
-    }
 }
 
 internal val DiscoveryTimeLabel = DateTimeFormatter.ofPattern("a h:mm", Locale.KOREAN)
+
+internal data class ScheduleSnapshot(
+    val entries: List<ScheduleEntry>,
+    val registeredIds: Set<String>,
+    val trashedIds: Set<String>,
+)
 
 internal class DiscoveryStore(
     private val preferences: SharedPreferences,
     private val smsPreferences: SharedPreferences = preferences,
     private val onDiscoveryAdded: (DiscoveryItem) -> Unit = {},
     private val onRegistrationAdded: (String, DiscoveredEvent) -> Unit = { _, _ -> },
+    private val isDebuggable: Boolean = false,
 ) {
     constructor(context: Context, accountId: String) : this(
         context.getSharedPreferences(accountStorageName("discovery", accountId), Context.MODE_PRIVATE),
@@ -129,30 +165,33 @@ internal class DiscoveryStore(
         { id, event ->
             publishDiscoveryRegistrationNotification(context.applicationContext, id, event, accountId)
         },
+        context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0,
     )
 
     fun smsMessages(): List<DiscoveryItem> = synchronized(smsPreferences) {
-        smsPreferences.getStringSet(SmsIdsKey, emptySet()).orEmpty().mapNotNull { id ->
-            val key = "sms/$id"
-            val title = smsPreferences.getString("$key/title", null) ?: return@mapNotNull null
-            val body = smsPreferences.getString("$key/body", null) ?: return@mapNotNull null
-            val discoveredAt = smsPreferences.getString("$key/discovered-at", null) ?: return@mapNotNull null
-            runCatching {
-                DiscoveryItem(
-                    id = id,
-                    event = null,
-                    message = body,
-                    discoveredAt = LocalDateTime.parse(discoveredAt),
-                    source = DiscoverySource.Sms,
-                    smsDraft = ExtractedSchedule(
-                        title,
-                        smsPreferences.getString("$key/date", null)?.let(LocalDate::parse),
-                        smsPreferences.getString("$key/time", null)?.let(LocalTime::parse),
-                        smsPreferences.getString("$key/place", "").orEmpty(),
-                    ),
-                )
-            }.getOrNull()
-        }
+        smsPreferences.getStringSet(SmsIdsKey, emptySet()).orEmpty().mapNotNull(::readSmsMessage)
+    }
+
+    private fun readSmsMessage(id: String): DiscoveryItem? {
+        val key = "sms/$id"
+        val title = smsPreferences.getString("$key/title", null) ?: return null
+        val body = smsPreferences.getString("$key/body", null) ?: return null
+        val discoveredAt = smsPreferences.getString("$key/discovered-at", null) ?: return null
+        return runCatching {
+            DiscoveryItem(
+                id = id,
+                event = null,
+                message = body,
+                discoveredAt = LocalDateTime.parse(discoveredAt),
+                source = DiscoverySource.Sms,
+                smsDraft = ExtractedSchedule(
+                    title,
+                    smsPreferences.getString("$key/date", null)?.let(LocalDate::parse),
+                    smsPreferences.getString("$key/time", null)?.let(LocalTime::parse),
+                    smsPreferences.getString("$key/place", "").orEmpty(),
+                ),
+            )
+        }.getOrNull()
     }
 
     fun observeSmsMessages(onChanged: (List<DiscoveryItem>) -> Unit): () -> Unit {
@@ -164,14 +203,20 @@ internal class DiscoveryStore(
         return { smsPreferences.unregisterOnSharedPreferenceChangeListener(listener) }
     }
 
-    fun addSmsNotification(title: String, body: String, discoveredAt: LocalDateTime): Boolean = synchronized(smsPreferences) {
-        if (body.isBlank()) return@synchronized false
+    fun addSmsNotification(title: String, body: String, discoveredAt: LocalDateTime): Boolean {
+        val item = synchronized(smsPreferences) { saveSmsNotification(title, body, discoveredAt) } ?: return false
+        onDiscoveryAdded(item)
+        return true
+    }
+
+    private fun saveSmsNotification(title: String, body: String, discoveredAt: LocalDateTime): DiscoveryItem? {
+        if (body.isBlank()) return null
         val draft = extractSchedule(body, discoveredAt.toLocalDate())
-        if (draft.title.isBlank() || !hasScheduleTimeCue(body)) return@synchronized false
+        if (draft.title.isBlank() || !hasScheduleTimeCue(body)) return null
 
         val id = "sms-" + messageHash(normalizeMessage(title) + "\u0000" + normalizeMessage(body))
         val ids = smsPreferences.getStringSet(SmsIdsKey, emptySet()).orEmpty()
-        if (id in ids) return@synchronized false
+        if (id in ids) return null
 
         smsPreferences.edit()
             .putStringSet(SmsIdsKey, ids + id)
@@ -184,27 +229,30 @@ internal class DiscoveryStore(
                 draft.time?.let { putString("sms/$id/time", it.toString()) }
             }
             .apply()
-        onDiscoveryAdded(DiscoveryItem(id, null, body, discoveredAt, DiscoverySource.Sms, smsDraft = draft))
-        true
+        return DiscoveryItem(id, null, body, discoveredAt, DiscoverySource.Sms, smsDraft = draft)
     }
 
     fun testMessages(): List<DiscoveryItem> = synchronized(preferences) {
-        preferences.getStringSet(TestMessageIdsKey, emptySet()).orEmpty().mapNotNull { id ->
-            val key = "test-messages/$id"
-            val event = readEvent(key) ?: return@mapNotNull null
-            val original = preferences.getString("$key/message", null) ?: return@mapNotNull null
-            val discoveredAt = preferences.getString("$key/discovered-at", null) ?: return@mapNotNull null
-            runCatching {
-                DiscoveryItem(
-                    id = id,
-                    event = event,
-                    message = original,
-                    discoveredAt = LocalDateTime.parse(discoveredAt),
-                    source = DiscoverySource.TestMessage,
-                    reviewedMessage = preferences.getString("$key/reviewed-message", null),
-                )
-            }.getOrNull()
-        }
+        preferences.getStringSet(TestMessageIdsKey, emptySet()).orEmpty().mapNotNull(::readTestMessage)
+    }
+
+    private fun readTestMessage(id: String): DiscoveryItem? {
+        val key = "test-messages/$id"
+        val event = readEvent(key) ?: return null
+        val original = preferences.getString("$key/message", null) ?: return null
+        val discoveredAt = preferences.getString("$key/discovered-at", null) ?: return null
+        return runCatching {
+            DiscoveryItem(
+                id = id,
+                event = event,
+                message = original,
+                discoveredAt = LocalDateTime.parse(discoveredAt),
+                source = DiscoverySource.entries.firstOrNull {
+                    it.name == preferences.getString("$key/source", null)
+                } ?: DiscoverySource.TestMessage,
+                reviewedMessage = preferences.getString("$key/reviewed-message", null),
+            )
+        }.getOrNull()
     }
 
     fun addTestMessage(original: String, reviewed: String, event: DiscoveredEvent, discoveredAt: LocalDateTime): Boolean =
@@ -213,11 +261,11 @@ internal class DiscoveryStore(
             if (normalized.isEmpty() || listOf(MeetingDiscovery, TestDiscovery).any {
                     normalizeMessage(it.message) == normalized
                 }
-            ) return@synchronized false
+            ) return@synchronized null
 
             val id = "test-" + messageHash(normalized)
             val ids = preferences.getStringSet(TestMessageIdsKey, emptySet()).orEmpty()
-            if (id in ids) return@synchronized false
+            if (id in ids) return@synchronized null
 
             val key = "test-messages/$id"
             preferences.edit()
@@ -229,9 +277,11 @@ internal class DiscoveryStore(
                 }
                 .putString("$key/discovered-at", discoveredAt.toString())
                 .apply()
-            onDiscoveryAdded(DiscoveryItem(id, event, original, discoveredAt, DiscoverySource.TestMessage))
+            DiscoveryItem(id, event, original, discoveredAt, DiscoverySource.TestMessage)
+        }?.let {
+            onDiscoveryAdded(it)
             true
-        }
+        } ?: false
 
     private fun normalizeMessage(message: String): String =
         message.trim().replace(Regex("""\s+"""), " ")
@@ -240,23 +290,200 @@ internal class DiscoveryStore(
         MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
             .joinToString("") { byte -> (byte.toInt() and 0xff).toString(16).padStart(2, '0') }
 
-    fun archivedIds(): Set<String> = updateArchivedIds { it }
+    private fun ids(key: String): Set<String> = preferences.getStringSet(key, emptySet()).orEmpty()
 
-    fun archive(id: String): Set<String> = updateArchivedIds { it + canonicalDiscoveryId(id) }
+    private fun trashIds(kind: TrashKind): Set<String> = ids(kind.idsKey)
 
-    fun restore(discoveryId: String): Set<String> = updateArchivedIds { it - canonicalDiscoveryId(discoveryId) }
+    private fun trashDateKey(key: TrashKey): String = "trash/${key.kind.name}/${key.id}/deleted-at"
 
-    fun restoreTestDiscovery(): Set<String> = restore(MeetingDiscoveryId)
+    private fun sourceKey(id: String): String = "registrations/$id/source"
+
+    private fun storedDiscovery(id: String): DiscoveryItem? = when {
+        id == MeetingDiscoveryId -> discoveryItems(isDebuggable).single()
+        id in smsPreferences.getStringSet(SmsIdsKey, emptySet()).orEmpty() -> synchronized(smsPreferences) { readSmsMessage(id) }
+        id in ids(TestMessageIdsKey) -> readTestMessage(id)
+        else -> null
+    }
+
+    private fun registrationSource(id: String): DiscoverySource? =
+        DiscoverySource.entries.firstOrNull { it.name == preferences.getString(sourceKey(id), null) }
+            ?: storedDiscovery(id)?.source
+            ?: DiscoverySource.Sms.takeIf { id.startsWith("sms-") }
+
+    private fun legacyArchiveIds(): Set<String> = ids(LegacyArchivedIdsKey)
+        .mapTo(mutableSetOf(), ::canonicalDiscoveryId).apply {
+            if (preferences.getBoolean(LegacyMeetingArchiveKey, false)) add(MeetingDiscoveryId)
+        }
+
+    private fun migrateLegacyArchive() {
+        val archived = legacyArchiveIds()
+        if (archived.isEmpty()) return
+
+        val permanent = ids(DeletedDiscoveryIdsKey)
+        val recoverable = archived.filterTo(mutableSetOf()) { id ->
+            id !in permanent && storedDiscovery(id) != null
+        }
+        val handled = recoverable + permanent
+        if (archived.none { it in handled }) return
+        val editor = preferences.edit()
+            .putStringSet(TrashedDiscoveryIdsKey, trashIds(TrashKind.Discovery) + recoverable)
+            .putStringSet(LegacyArchivedIdsKey, ids(LegacyArchivedIdsKey).filterNot {
+                canonicalDiscoveryId(it) in handled
+            }.toSet())
+        if (MeetingDiscoveryId in handled) editor.remove(LegacyMeetingArchiveKey)
+        editor.apply()
+    }
+
+    fun hiddenDiscoveryIds(): Set<String> = synchronized(preferences) {
+        migrateLegacyArchive()
+        finishSmsCleanup()
+        trashIds(TrashKind.Discovery) + ids(DeletedDiscoveryIdsKey) + legacyArchiveIds()
+    }
+
+    fun trashedScheduleIds(): Set<String> = synchronized(preferences) { trashIds(TrashKind.Schedule) }
+
+    fun trashEntries(): List<TrashEntry> = synchronized(preferences) {
+        migrateLegacyArchive()
+        finishSmsCleanup()
+        val discoveryIds = trashIds(TrashKind.Discovery)
+        val scheduleIds = trashIds(TrashKind.Schedule)
+        if (discoveryIds.isEmpty() && scheduleIds.isEmpty()) return@synchronized emptyList()
+        val edits = if (discoveryIds.isEmpty()) emptyMap() else discoveryEdits()
+        val schedules = if (scheduleIds.isEmpty()) emptyMap() else allSchedules().associateBy { it.id }
+        val registrations = if (scheduleIds.isEmpty()) emptyMap() else registeredEvents()
+        fun deletedAt(key: TrashKey): Instant? =
+            preferences.getString(trashDateKey(key), null)?.let { runCatching { Instant.parse(it) }.getOrNull() }
+
+        val discoveries = discoveryIds.mapNotNull { id ->
+            val item = storedDiscovery(id) ?: return@mapNotNull null
+            val key = TrashKey(TrashKind.Discovery, id)
+            TrashEntry(key, item.copy(editedEvent = edits[id]).details, item.source, item.source.label, deletedAt(key))
+        }
+        val deletedSchedules = scheduleIds.mapNotNull { id ->
+            val event = schedules[id]?.event ?: return@mapNotNull null
+            val key = TrashKey(TrashKind.Schedule, id)
+            val source = if (id in registrations) registrationSource(id) else null
+            TrashEntry(
+                key, ExtractedSchedule(event.title, event.date, event.time, event.place),
+                source, source?.label ?: if (id in registrations) "AI 발견" else "직접 등록", deletedAt(key),
+            )
+        }
+        (discoveries + deletedSchedules).sortedWith(
+            compareByDescending<TrashEntry> { it.deletedAt }.thenBy { it.key.kind }.thenBy { it.key.id },
+        )
+    }
+
+    fun deleteDiscovery(discoveryId: String, deletedAt: Instant = Instant.now()): Boolean = synchronized(preferences) {
+        val id = canonicalDiscoveryId(discoveryId)
+        if (id in hiddenDiscoveryIds() || storedDiscovery(id) == null) return@synchronized false
+        markTrashed(TrashKey(TrashKind.Discovery, id), deletedAt)
+        true
+    }
+
+    private fun markTrashed(key: TrashKey, deletedAt: Instant) {
+        preferences.edit()
+            .putStringSet(key.kind.idsKey, trashIds(key.kind) + key.id)
+            .putString(trashDateKey(key), deletedAt.toString())
+            .apply()
+    }
+
+    private fun SharedPreferences.Editor.removeTrashEntry(key: TrashKey): SharedPreferences.Editor =
+        putStringSet(key.kind.idsKey, trashIds(key.kind) - key.id).remove(trashDateKey(key))
+
+    fun restoreTrashEntry(key: TrashKey): Boolean = synchronized(preferences) {
+        migrateLegacyArchive()
+        val id = key.id
+        if (id !in trashIds(key.kind)) return@synchronized false
+        val editor = preferences.edit().removeTrashEntry(key)
+        when (key.kind) {
+            TrashKind.Discovery -> {
+                if (storedDiscovery(id) == null) return@synchronized false
+                if (id == MeetingDiscoveryId) editor.putBoolean(SavedFixtureVisibilityKey, true)
+            }
+            TrashKind.Schedule -> {
+                val schedule = allSchedules().firstOrNull { it.id == id } ?: return@synchronized false
+                editor.putReminder(id, schedule.reminder?.option ?: ReminderOption.None)
+            }
+        }
+        editor.apply()
+        true
+    }
+
+    fun permanentlyDelete(key: TrashKey): Boolean = synchronized(preferences) {
+        migrateLegacyArchive()
+        if (key.id !in trashIds(key.kind)) return@synchronized false
+        val id = key.id
+        val editor = preferences.edit().removeTrashEntry(key)
+        val hasSmsPayload = key.kind == TrashKind.Discovery && id in smsPreferences.getStringSet(SmsIdsKey, emptySet()).orEmpty()
+        when (key.kind) {
+            TrashKind.Discovery -> {
+                if (id in registeredEvents()) registrationSource(id)?.let { editor.putString(sourceKey(id), it.name) }
+                if (hasSmsPayload) {
+                    editor.putStringSet(PendingSmsCleanupKey, ids(PendingSmsCleanupKey) + id)
+                }
+                val messageKey = "test-messages/$id"
+                editor.removeEvent(messageKey).remove("$messageKey/message").remove("$messageKey/reviewed-message")
+                    .remove("$messageKey/discovered-at").remove("$messageKey/source")
+                val editedIds = ids(EditedDiscoveryIdsKey)
+                val matchingEdits = editedIds.filter { canonicalDiscoveryId(it) == id }.toSet()
+                for (storedId in matchingEdits + id) editor.removeEvent(discoveryEditKey(storedId))
+                editor.putStringSet(EditedDiscoveryIdsKey, editedIds - matchingEdits)
+                    .putStringSet(DeletedDiscoveryIdsKey, ids(DeletedDiscoveryIdsKey) + id)
+            }
+            TrashKind.Schedule -> removeSchedulePayload(id, editor)
+        }
+        // Commit the deletion before touching SMS fields, which live in a separate file.
+        if (hasSmsPayload) {
+            if (!editor.commit()) return@synchronized false
+            finishSmsCleanup()
+        } else {
+            editor.apply()
+        }
+        true
+    }
+
+    private fun finishSmsCleanup() {
+        val pending = ids(PendingSmsCleanupKey)
+        if (pending.isEmpty()) return
+        val cleaned = synchronized(smsPreferences) {
+            val editor = smsPreferences.edit()
+            for (id in pending) {
+                // Keep the hashed inbound ID for duplicate detection.
+                for (field in listOf("title", "body", "discovered-at", "place", "date", "time")) {
+                    editor.remove("sms/$id/$field")
+                }
+            }
+            editor.commit()
+        }
+        if (cleaned) preferences.edit().remove(PendingSmsCleanupKey).apply()
+    }
+
+    fun emptyTrash(source: DiscoverySource?): Boolean = synchronized(preferences) {
+        var changed = false
+        for (entry in trashForSource(trashEntries(), source)) {
+            if (permanentlyDelete(entry.key)) changed = true
+        }
+        changed
+    }
+
+    fun savedDiscoveryFixtures(
+        isDebuggable: Boolean,
+        registeredIds: Set<String>,
+        editedIds: Set<String>,
+    ): List<DiscoveryItem> = discoveryItems(isDebuggable).filter { item ->
+        item.id in registeredIds || item.id in editedIds ||
+            preferences.getBoolean(SavedFixtureVisibilityKey, false)
+    }
 
     fun discoveryEdits(): Map<String, DiscoveredEvent> = synchronized(preferences) {
         preferences.getStringSet(EditedDiscoveryIdsKey, emptySet()).orEmpty().mapNotNull { id ->
-            readEvent(discoveryEditKey(id))?.let { id to it }
+            readEvent(discoveryEditKey(id))?.let { canonicalDiscoveryId(id) to it }
         }.toMap()
     }
 
     fun updateDiscovery(discoveryId: String, event: DiscoveredEvent): Boolean = synchronized(preferences) {
         val id = canonicalDiscoveryId(discoveryId)
-        if (event.title.isBlank() || id in registeredEvents()) return@synchronized false
+        if (event.title.isBlank() || id in registeredEvents() || id in hiddenDiscoveryIds()) return@synchronized false
         if (id != MeetingDiscoveryId &&
             id !in preferences.getStringSet(TestMessageIdsKey, emptySet()).orEmpty() &&
             id !in smsPreferences.getStringSet(SmsIdsKey, emptySet()).orEmpty()
@@ -270,22 +497,6 @@ internal class DiscoveryStore(
         true
     }
 
-    private fun updateArchivedIds(transform: (Set<String>) -> Set<String>): Set<String> =
-        synchronized(preferences) {
-            val stored = preferences.getStringSet(ArchivedIdsKey, emptySet()).orEmpty()
-            val legacyArchived = preferences.getBoolean(LegacyMeetingArchiveKey, false)
-            val normalized = stored.mapTo(mutableSetOf(), ::canonicalDiscoveryId)
-            if (legacyArchived) normalized.add(MeetingDiscoveryId)
-            val updated = transform(normalized)
-            if (updated != stored || legacyArchived) {
-                preferences.edit()
-                    .putStringSet(ArchivedIdsKey, updated.toSet())
-                    .remove(LegacyMeetingArchiveKey)
-                    .apply()
-            }
-            updated
-        }
-
     fun registeredEvents(): Map<String, DiscoveredEvent> = synchronized(preferences) {
         val registrations = mutableMapOf<String, DiscoveredEvent>()
         legacyRegistration()?.let { registrations[MeetingDiscoveryId] = it }
@@ -296,18 +507,24 @@ internal class DiscoveryStore(
     }
 
     fun register(
-        discoveryId: String, event: DiscoveredEvent, reminder: ReminderOption = ReminderOption.TenMinutes,
-    ): DiscoveredEvent = synchronized(preferences) {
+        discoveryId: String,
+        event: DiscoveredEvent,
+        reminder: ReminderOption = ReminderOption.TenMinutes,
+        source: DiscoverySource? = null,
+    ): DiscoveredEvent {
         val id = canonicalDiscoveryId(discoveryId)
-        registeredEvents()[id]?.let { return@synchronized it }
-        val ids = preferences.getStringSet(RegistrationIdsKey, emptySet()).orEmpty() + id
-        preferences.edit()
-            .putStringSet(RegistrationIdsKey, ids)
-            .putEvent(registrationKey(id), event)
-            .putReminder(id, reminder)
-            .apply()
+        synchronized(preferences) {
+            registeredEvents()[id]?.let { return it }
+            val ids = preferences.getStringSet(RegistrationIdsKey, emptySet()).orEmpty() + id
+            preferences.edit()
+                .putStringSet(RegistrationIdsKey, ids)
+                .putEvent(registrationKey(id), event)
+                .apply { (source ?: storedDiscovery(id)?.source)?.let { putString(sourceKey(id), it.name) } }
+                .putReminder(id, reminder)
+                .apply()
+        }
         onRegistrationAdded(id, event)
-        event
+        return event
     }
 
     fun addManualSchedule(
@@ -322,12 +539,42 @@ internal class DiscoveryStore(
         ScheduleEntry(id, event, reminder = readReminder(id))
     }
 
-    fun schedules(): List<ScheduleEntry> = synchronized(preferences) {
+    fun scheduleSnapshot(): ScheduleSnapshot = synchronized(preferences) {
         val registrations = registeredEvents()
+        val trashed = trashIds(TrashKind.Schedule)
+        ScheduleSnapshot(allSchedules(registrations).filterNot { it.id in trashed }, registrations.keys, trashed)
+    }
+
+    fun schedules(): List<ScheduleEntry> = scheduleSnapshot().entries
+
+    fun observeSchedules(onChanged: (ScheduleSnapshot) -> Unit): () -> Unit {
+        var previous: ScheduleSnapshot? = null
+        fun publish() {
+            val snapshot = scheduleSnapshot()
+            if (snapshot == previous) return
+            previous = snapshot
+            onChanged(snapshot)
+        }
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            // Preference edits are applied as a group before any key notification is delivered.
+            if (key == null || key == RegistrationIdsKey || key == ManualScheduleIdsKey ||
+                key == LegacyRegistrationKey || key == DeletedSeedsKey || key == TrashedScheduleIdsKey ||
+                key.startsWith("registrations/") || key.startsWith("manual-schedules/") ||
+                key.startsWith("schedule-seeds/") ||
+                (key.startsWith("reminder/") && !key.endsWith("/delivered"))
+            ) publish()
+        }
+        preferences.registerOnSharedPreferenceChangeListener(listener)
+        publish()
+        return { preferences.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
+    private fun allSchedules(registrations: Map<String, DiscoveredEvent> = registeredEvents()): List<ScheduleEntry> {
         val deleted = preferences.getStringSet(DeletedSeedsKey, emptySet()).orEmpty()
-        val seeds = SampleSchedules.filterNot { it.id in deleted || it.id in registrations }.map { seed ->
-            val edited = readEvent(seedKey(seed.id))
-            if (edited == null) seed else seed.copy(
+        // Keep edits saved by earlier builds without synthesizing untouched example schedules.
+        val seeds = SampleSchedules.filterNot { it.id in deleted || it.id in registrations }.mapNotNull { seed ->
+            val edited = readEvent(seedKey(seed.id)) ?: return@mapNotNull null
+            seed.copy(
                 event = edited,
                 isSample = false,
                 todayPlace = if (edited.place == seed.event.place) seed.todayPlace else edited.place,
@@ -336,7 +583,7 @@ internal class DiscoveryStore(
         val manual = manualScheduleIds().mapNotNull { id ->
             readEvent(manualScheduleKey(id))?.let { ScheduleEntry(id, it) }
         }
-        (seeds + registrations.map { (id, event) -> ScheduleEntry(id, event, "AI 발견") } + manual)
+        return (seeds + registrations.map { (id, event) -> ScheduleEntry(id, event, "AI 발견") } + manual)
             .map { it.copy(reminder = readReminder(it.id)) }
     }
 
@@ -365,18 +612,23 @@ internal class DiscoveryStore(
         true
     }
 
-    fun deleteSchedule(scheduleId: String): Boolean = synchronized(preferences) {
+    fun deleteSchedule(scheduleId: String, deletedAt: Instant = Instant.now()): Boolean = synchronized(preferences) {
         val id = canonicalDiscoveryId(scheduleId)
         if (schedules().none { it.id == id }) return@synchronized false
-        val editor = preferences.edit()
+        markTrashed(TrashKey(TrashKind.Schedule, id), deletedAt)
+        true
+    }
+
+    private fun removeSchedulePayload(id: String, editor: SharedPreferences.Editor) {
         if (id in registeredEvents()) {
             val ids = preferences.getStringSet(RegistrationIdsKey, emptySet()).orEmpty()
             val matching = ids.filter { canonicalDiscoveryId(it) == id }.toSet()
             for (storedId in matching + id) editor.removeEvent(registrationKey(storedId))
-            editor.putStringSet(RegistrationIdsKey, ids - matching)
-                .putStringSet(ArchivedIdsKey, archivedIds() + id)
-                .remove(LegacyMeetingArchiveKey)
-            if (id == MeetingDiscoveryId) editor.remove(LegacyRegistrationKey)
+            editor.putStringSet(RegistrationIdsKey, ids - matching).remove(sourceKey(id))
+            if (id == MeetingDiscoveryId) {
+                editor.remove(LegacyRegistrationKey)
+                    .putBoolean(SavedFixtureVisibilityKey, true)
+            }
         }
         if (SampleSchedules.any { it.id == id }) {
             val deleted = preferences.getStringSet(DeletedSeedsKey, emptySet()).orEmpty()
@@ -387,15 +639,14 @@ internal class DiscoveryStore(
             editor.putStringSet(ManualScheduleIdsKey, manualIds - id)
                 .removeEvent(manualScheduleKey(id))
         }
-        editor.putReminder(id, ReminderOption.None).apply()
-        true
+        editor.putReminder(id, ReminderOption.None)
     }
 
     fun reminderDelivered(id: String, revision: String): Boolean =
         preferences.getString("reminder/$id/delivered", null) == revision
 
     fun consumeReminder(id: String, revision: String): Boolean = synchronized(preferences) {
-        if (readReminder(id)?.revision != revision || reminderDelivered(id, revision)) return@synchronized false
+        if (id in trashIds(TrashKind.Schedule) || readReminder(id)?.revision != revision || reminderDelivered(id, revision)) return@synchronized false
         preferences.edit().putString("reminder/$id/delivered", revision).commit()
     }
 

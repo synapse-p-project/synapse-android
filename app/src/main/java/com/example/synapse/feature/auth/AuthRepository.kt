@@ -46,7 +46,7 @@ internal interface AuthRepository {
     suspend fun checkRegistrationEmail(email: String): AuthResult<Unit>
     suspend fun requestVerification(email: String): AuthResult<Unit>
     suspend fun confirmVerification(email: String): AuthResult<Unit>
-    suspend fun register(name: String, email: String, password: String): AuthResult<AuthUser>
+    suspend fun register(name: String, email: String, password: String): AuthResult<Unit>
     suspend fun requestPasswordReset(email: String): AuthResult<Unit>
     suspend fun changeName(name: String): AuthResult<AuthUser>
     suspend fun changePassword(current: String, replacement: String): AuthResult<Unit>

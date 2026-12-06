@@ -117,7 +117,7 @@ internal class LocalAuthRepository(
         AuthResult.Success(Unit)
     }
 
-    override suspend fun register(name: String, email: String, password: String): AuthResult<AuthUser> = transact {
+    override suspend fun register(name: String, email: String, password: String): AuthResult<Unit> = transact {
         val available = availability(email)
         if (available is AuthResult.Failure) return@transact available
         if (confirmedEmail != normalize(email)) return@transact AuthResult.Failure(AuthError.VerificationRequired)
@@ -125,14 +125,13 @@ internal class LocalAuthRepository(
             return@transact AuthResult.Failure(AuthError.InvalidCredentials)
         }
         val id = UUID.randomUUID().toString()
-        val user = AuthUser(id, name.trim(), email.trim(), AuthMethod.Email, emailVerified = false, isLocalDevelopmentAccount = true)
-        updateSession(passwordValues(id, password) + mapOf(
+        storage.update(passwordValues(id, password) + mapOf(
             emailKey(email) to id,
-            "$id/email" to user.email,
-            "$id/name" to user.name,
-        ) + sessionValues(id))
+            "$id/email" to email.trim(),
+            "$id/name" to name.trim(),
+        ))
         confirmedEmail = null
-        AuthResult.Success(user)
+        AuthResult.Success(Unit)
     }
 
     override suspend fun requestPasswordReset(email: String): AuthResult<Unit> =

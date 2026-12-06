@@ -1,5 +1,7 @@
 package com.example.synapse.feature.settings
 
+import androidx.compose.ui.res.stringResource
+import com.example.synapse.R
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,7 +28,7 @@ internal fun PrivacyPolicyScreen(onBack: () -> Unit) {
                 Text("개발 버전 · 정식 운영 정책 확정 전", style = SettingsTextStyle,
                     color = SettingsAccent, fontSize = 14.sp, lineHeight = 19.sp,
                     fontWeight = FontWeight.Bold)
-                Text("현재 구현된 기능을 기준으로 안내합니다.", style = SettingsTextStyle,
+                Text(stringResource(R.string.privacy_policy_description, stringResource(R.string.app_name)), style = SettingsTextStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp, lineHeight = 17.sp)
             }
         }

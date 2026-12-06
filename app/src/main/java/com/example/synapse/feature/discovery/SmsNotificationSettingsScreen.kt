@@ -1,5 +1,7 @@
 package com.example.synapse.feature.discovery
 
+import androidx.compose.ui.res.stringResource
+import com.example.synapse.R
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.provider.Settings
@@ -67,7 +69,7 @@ internal fun SmsNotificationSettingsScreen(onBack: () -> Unit) {
                 }
                 SettingsDescription("허용한 뒤 기본 문자 앱의 새 알림에 표시된 제목과 본문만 기기에서 분석해요. 숨겨졌거나 비어 있는 본문은 건너뛰어요.")
                 if (!granted) {
-                    SettingsDescription("Android 알림 접근 설정에서 Synapse를 선택한 뒤 알림 접근을 허용해 주세요.")
+                    SettingsDescription(stringResource(R.string.sms_notification_access_instruction, stringResource(R.string.app_name)))
                 }
                 SettingsAction(
                     label = if (granted) "알림 접근 관리" else "알림 접근 권한 설정 열기",

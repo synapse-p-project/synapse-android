@@ -1,7 +1,20 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
 }
+
+// Server address and app key for synapse-backend. Set them in local.properties (not committed):
+//   synapse.apiUrl=http://<EC2 address>      (emulator → this PC's backend: http://10.0.2.2:4000)
+//   synapse.appKey=<APP_API_KEY in the server .env>
+// When either is empty, the app runs without sending anything to the server.
+val localProperties = Properties().apply {
+    rootProject.file("local.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
+}
+fun synapseSetting(name: String): String =
+    (localProperties.getProperty(name) ?: providers.gradleProperty(name).orNull).orEmpty().trim()
+        .replace("\\", "\\\\").replace("\"", "\\\"")
 
 android {
     namespace = "com.example.synapse"
@@ -17,6 +30,9 @@ android {
         versionName = "1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField("String", "SYNAPSE_API_URL", "\"${synapseSetting("synapse.apiUrl")}\"")
+        buildConfigField("String", "SYNAPSE_APP_KEY", "\"${synapseSetting("synapse.appKey")}\"")
     }
 
     buildTypes {
@@ -33,6 +49,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

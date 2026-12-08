@@ -157,6 +157,7 @@ internal class DiscoveryStore(
     private val onDiscoveryAdded: (DiscoveryItem) -> Unit = {},
     private val onRegistrationAdded: (String, DiscoveredEvent) -> Unit = { _, _ -> },
     private val isDebuggable: Boolean = false,
+    private val reporter: DiscoveryReporter? = null,
 ) {
     constructor(context: Context, accountId: String) : this(
         context.getSharedPreferences(accountStorageName("discovery", accountId), Context.MODE_PRIVATE),
@@ -166,6 +167,7 @@ internal class DiscoveryStore(
             publishDiscoveryRegistrationNotification(context.applicationContext, id, event, accountId)
         },
         context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0,
+        ServerDiscoveryReporter.create(context, accountId),
     )
 
     fun smsMessages(): List<DiscoveryItem> = synchronized(smsPreferences) {
@@ -206,6 +208,7 @@ internal class DiscoveryStore(
     fun addSmsNotification(title: String, body: String, discoveredAt: LocalDateTime): Boolean {
         val item = synchronized(smsPreferences) { saveSmsNotification(title, body, discoveredAt) } ?: return false
         onDiscoveryAdded(item)
+        reporter?.discovered(item)
         return true
     }
 
@@ -280,6 +283,7 @@ internal class DiscoveryStore(
             DiscoveryItem(id, event, original, discoveredAt, DiscoverySource.TestMessage)
         }?.let {
             onDiscoveryAdded(it)
+            reporter?.discovered(it)
             true
         } ?: false
 
@@ -373,11 +377,16 @@ internal class DiscoveryStore(
         )
     }
 
-    fun deleteDiscovery(discoveryId: String, deletedAt: Instant = Instant.now()): Boolean = synchronized(preferences) {
-        val id = canonicalDiscoveryId(discoveryId)
-        if (id in hiddenDiscoveryIds() || storedDiscovery(id) == null) return@synchronized false
-        markTrashed(TrashKey(TrashKind.Discovery, id), deletedAt)
-        true
+    fun deleteDiscovery(discoveryId: String, deletedAt: Instant = Instant.now()): Boolean {
+        val rejected = synchronized(preferences) {
+            val id = canonicalDiscoveryId(discoveryId)
+            if (id in hiddenDiscoveryIds()) return false
+            val item = storedDiscovery(id) ?: return false
+            markTrashed(TrashKey(TrashKind.Discovery, id), deletedAt)
+            item.takeIf { id !in registeredEvents() }
+        }
+        rejected?.let { reporter?.rejected(it) }
+        return true
     }
 
     private fun markTrashed(key: TrashKey, deletedAt: Instant) {
@@ -513,7 +522,7 @@ internal class DiscoveryStore(
         source: DiscoverySource? = null,
     ): DiscoveredEvent {
         val id = canonicalDiscoveryId(discoveryId)
-        synchronized(preferences) {
+        val discovered = synchronized(preferences) {
             registeredEvents()[id]?.let { return it }
             val ids = preferences.getStringSet(RegistrationIdsKey, emptySet()).orEmpty() + id
             preferences.edit()
@@ -522,8 +531,10 @@ internal class DiscoveryStore(
                 .apply { (source ?: storedDiscovery(id)?.source)?.let { putString(sourceKey(id), it.name) } }
                 .putReminder(id, reminder)
                 .apply()
+            storedDiscovery(id)
         }
         onRegistrationAdded(id, event)
+        discovered?.let { reporter?.registered(it, event) }
         return event
     }
 
@@ -612,11 +623,15 @@ internal class DiscoveryStore(
         true
     }
 
-    fun deleteSchedule(scheduleId: String, deletedAt: Instant = Instant.now()): Boolean = synchronized(preferences) {
-        val id = canonicalDiscoveryId(scheduleId)
-        if (schedules().none { it.id == id }) return@synchronized false
-        markTrashed(TrashKey(TrashKind.Schedule, id), deletedAt)
-        true
+    fun deleteSchedule(scheduleId: String, deletedAt: Instant = Instant.now()): Boolean {
+        val removed = synchronized(preferences) {
+            val id = canonicalDiscoveryId(scheduleId)
+            if (schedules().none { it.id == id }) return false
+            markTrashed(TrashKey(TrashKind.Schedule, id), deletedAt)
+            registeredEvents()[id]?.let { event -> storedDiscovery(id)?.let { it to event } }
+        }
+        removed?.let { (item, event) -> reporter?.deletedAfterRegister(item, event) }
+        return true
     }
 
     private fun removeSchedulePayload(id: String, editor: SharedPreferences.Editor) {

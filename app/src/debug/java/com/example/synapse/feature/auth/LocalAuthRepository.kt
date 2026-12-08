@@ -49,18 +49,18 @@ private class PreferenceAuthStorage(context: Context) : LocalAuthStorage {
     }
 }
 
-internal fun activeAccountId(context: Context): String? = synchronized(sessionLock) {
+internal fun localActiveAccountId(context: Context): String? = synchronized(sessionLock) {
     val storage = PreferenceAuthStorage(context)
     storage[SessionKey]?.takeIf { storage["$it/email"] != null }
 }
 
-internal fun activeAccountStartedAt(context: Context): Long? = synchronized(sessionLock) {
+internal fun localActiveAccountStartedAt(context: Context): Long? = synchronized(sessionLock) {
     PreferenceAuthStorage(context)[SessionStartKey]?.toLongOrNull()
 }
 
-internal fun <T> withActiveAccount(context: Context, accountId: String, action: () -> T): T? =
+internal fun <T> withLocalActiveAccount(context: Context, accountId: String, action: () -> T): T? =
     synchronized(sessionLock) {
-        if (activeAccountId(context) == accountId) action() else null
+        if (localActiveAccountId(context) == accountId) action() else null
     }
 
 internal class LocalAuthRepository(
@@ -110,8 +110,10 @@ internal class LocalAuthRepository(
         result
     }
 
-    override suspend fun confirmVerification(email: String): AuthResult<Unit> = transact {
+    // Development mock: no mail is sent, so any 6-digit code is accepted.
+    override suspend fun confirmVerification(email: String, code: String): AuthResult<Unit> = transact {
         if (pendingEmail != normalize(email)) return@transact AuthResult.Failure(AuthError.VerificationRequired)
+        if (!VerificationCode.valid(code.trim())) return@transact AuthResult.Failure(AuthError.InvalidCode)
         confirmedEmail = pendingEmail
         pendingEmail = null
         AuthResult.Success(Unit)
@@ -136,6 +138,14 @@ internal class LocalAuthRepository(
 
     override suspend fun requestPasswordReset(email: String): AuthResult<Unit> =
         if (AuthValidation.email(email)) AuthResult.Success(Unit) else AuthResult.Failure(AuthError.InvalidCredentials)
+
+    override suspend fun resetPassword(email: String, code: String, newPassword: String): AuthResult<Unit> = transact {
+        if (!VerificationCode.valid(code.trim())) return@transact AuthResult.Failure(AuthError.InvalidCode)
+        if (!AuthValidation.newPassword(newPassword)) return@transact AuthResult.Failure(AuthError.InvalidCredentials)
+        val id = storage[emailKey(email)] ?: return@transact AuthResult.Success(Unit)
+        storage.update(passwordValues(id, newPassword))
+        AuthResult.Success(Unit)
+    }
 
     override suspend fun changeName(name: String): AuthResult<AuthUser> = transact {
         val user = currentUser() ?: return@transact AuthResult.Failure(AuthError.Unavailable)

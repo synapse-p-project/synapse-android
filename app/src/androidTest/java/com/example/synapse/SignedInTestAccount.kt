@@ -22,7 +22,7 @@ class SignedInTestAccount(private val keepSessionArgument: String? = null) : Ext
             assumeTrue("The test requires a signed-out app", repository.restoreSession() == AuthResult.Success(null))
             val email = "${UUID.randomUUID()}@example.test"
             check(repository.requestVerification(email) == AuthResult.Success(Unit))
-            check(repository.confirmVerification(email) == AuthResult.Success(Unit))
+            check(repository.confirmVerification(email, "123456") == AuthResult.Success(Unit))
             check(repository.register("QA", email, "TestPassword123") == AuthResult.Success(Unit))
             id = (repository.signIn(email, "TestPassword123") as AuthResult.Success).value.id
         }

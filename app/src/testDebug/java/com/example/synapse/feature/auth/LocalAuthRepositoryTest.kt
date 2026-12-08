@@ -99,7 +99,7 @@ class LocalAuthRepositoryTest {
 
     private suspend fun LocalAuthRepository.confirmAddress(email: String) {
         assertEquals(AuthResult.Success(Unit), requestVerification(email))
-        assertEquals(AuthResult.Success(Unit), confirmVerification(email))
+        assertEquals(AuthResult.Success(Unit), confirmVerification(email, "123456"))
     }
 
     private suspend fun LocalAuthRepository.createAccount(name: String, email: String): AuthUser {

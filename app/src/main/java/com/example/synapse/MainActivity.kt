@@ -22,6 +22,7 @@ import com.example.synapse.feature.settings.NotificationTarget
 import com.example.synapse.feature.settings.notificationTarget
 import com.example.synapse.feature.settings.registerAppNotificationChannel
 import com.example.synapse.feature.settings.registerScheduleNotificationChannel
+import com.example.synapse.feature.sync.ServerSync
 import com.example.synapse.ui.theme.SynapseTheme
 
 class MainActivity : ComponentActivity() {
@@ -53,6 +54,7 @@ class MainActivity : ComponentActivity() {
         }
         registerAppNotificationChannel(this)
         registerScheduleNotificationChannel(this)
+        ServerSync.get(this).flush()
         enableEdgeToEdge()
         val settings = ThemePreferences(this)
         setContent {

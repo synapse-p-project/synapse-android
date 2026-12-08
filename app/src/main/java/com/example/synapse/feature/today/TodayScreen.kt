@@ -1,6 +1,7 @@
 package com.example.synapse.feature.today
 
-import com.example.synapse.ui.DiscoveryBadge
+import com.example.synapse.feature.task.*
+import com.example.synapse.feature.schedule.AgendaCard
 import com.example.synapse.ui.theme.synapseColor
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -33,7 +34,6 @@ import com.example.synapse.ui.navigation.MainTab
 import com.example.synapse.feature.discovery.DiscoverySource
 import com.example.synapse.feature.schedule.SampleSchedules
 import com.example.synapse.feature.schedule.ScheduleEntry
-import com.example.synapse.feature.schedule.todaySchedules
 import com.example.synapse.ui.rememberDeviceDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -53,7 +53,6 @@ private val ReferenceTextStyle = TextStyle(
     letterSpacing = 0.sp,
     platformStyle = PlatformTextStyle(includeFontPadding = false)
 )
-private val TimelineTime = DateTimeFormatter.ofPattern("h:mm", Locale.KOREAN)
 private val TodayDateLabel = DateTimeFormatter.ofPattern("M월 d일 EEEE", Locale.KOREAN)
 
 @Composable
@@ -63,11 +62,14 @@ internal fun TodayScreen(
     onOpenDiscovery: () -> Unit = {},
     entries: List<ScheduleEntry> = emptyList(),
     onOpenSchedule: (String) -> Unit = {},
+    tasks: List<TaskEntry> = emptyList(),
+    onOpenTask: (String) -> Unit = {},
     onOpenScheduleTab: () -> Unit = {},
     onOpenDiscoveryCategory: (DiscoverySource?) -> Unit = {},
 ) {
     val date = if (LocalInspectionMode.current) SampleSchedules.first().event.date else rememberDeviceDate()
-    val events = remember(entries, date) { todaySchedules(entries, date) }
+    val events = remember(entries, tasks, date) { agenda(entries, tasks).filter { it.date == date } }
+    val taskCount = events.count { it is AgendaItem.Task }
     Scaffold(containerColor = MaterialTheme.colorScheme.background, bottomBar = bottomBar) { padding ->
         Column(Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(top = 28.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -91,7 +93,10 @@ internal fun TodayScreen(
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    SectionTitle("오늘의 흐름")
+                    Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        SectionTitle("오늘의 흐름")
+                        Text("일정 ${events.size - taskCount}개 · 할 일 ${taskCount}개", color = Muted, fontSize = 12.sp)
+                    }
                     CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
                         TextButton(onClick = onOpenScheduleTab, modifier = Modifier.height(20.dp), contentPadding = PaddingValues(0.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -110,7 +115,7 @@ internal fun TodayScreen(
                             border = BorderStroke(1.dp, Outline),
                         ) {
                             Text(
-                                text = "오늘 등록된 일정이 없어요.",
+                                text = "오늘 등록된 일정과 할 일이 없어요.",
                                 modifier = Modifier.padding(16.dp),
                                 style = ReferenceTextStyle,
                                 color = Muted,
@@ -119,8 +124,8 @@ internal fun TodayScreen(
                             )
                         }
                     }
-                    events.forEachIndexed { index, entry ->
-                        TimelineRow(entry, index == 0, index == events.lastIndex) { onOpenSchedule(entry.id) }
+                    events.forEach { item ->
+                        AgendaCard(item, showSchedulePlace = false, onOpenSchedule = onOpenSchedule, onOpenTask = onOpenTask)
                     }
                 }
             }
@@ -173,49 +178,6 @@ private fun Category(label: String, icon: String, tint: Color, background: Color
     }
 }
 
-@Composable
-private fun TimelineRow(entry: ScheduleEntry, isFirst: Boolean, isLast: Boolean, onClick: () -> Unit) {
-    val cardSurface = MaterialTheme.colorScheme.surface
-    val timelineOutline = Outline
-    val event = entry.event
-    Row(Modifier.fillMaxWidth().heightIn(min = 76.dp).height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.width(40.dp)) {
-            Text(style = ReferenceTextStyle, text = if (event.time.hour < 12) "오전" else "오후", color = Muted, fontSize = 11.sp, lineHeight = 14.sp)
-            Text(style = ReferenceTextStyle, text = event.time.format(TimelineTime), color = Ink, fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-        }
-        Canvas(Modifier.width(6.dp).fillMaxHeight()) {
-            drawLine(timelineOutline, Offset(center.x, if (isFirst) 4.dp.toPx() else 0f), Offset(center.x, size.height + if (isLast) -2.dp.toPx() else 12.dp.toPx()), 2.dp.toPx())
-            drawCircle(cardSurface, 6.dp.toPx())
-            drawCircle(Accent, 6.dp.toPx(), style = Stroke(3.dp.toPx()))
-        }
-        Spacer(Modifier.width(16.dp))
-        Surface(onClick = onClick, modifier = Modifier.weight(1f).heightIn(min = 76.dp), color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Outline)) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(style = ReferenceTextStyle, text = event.title, color = Ink, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = FontWeight.Bold)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        LineIcon("pin", Muted, Modifier.size(12.dp))
-                        Text(style = ReferenceTextStyle, text = entry.todayPlace, color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
-                    }
-                }
-                if (entry.isSample) {
-                    Text(
-                        style = ReferenceTextStyle,
-                        text = "예시",
-                        modifier = Modifier.background(Lavender, CircleShape).padding(horizontal = 8.dp, vertical = 4.dp),
-                        color = Ink,
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                } else if (entry.source == "AI 발견") {
-                    DiscoveryBadge("AI", Modifier.widthIn(max = 88.dp))
-                }
-            }
-        }
-    }
-}
-
 // Original icon paths from the first SVG frame; text and cards remain Compose components.
 private data class IconOutline(val x: Float, val y: Float, val viewport: Float, val paths: List<Pair<String, Float>>)
 private val iconOutlines = mapOf(
@@ -262,6 +224,18 @@ private val iconOutlines = mapOf(
 
 @Composable
 internal fun LineIcon(kind: String, tint: Color, modifier: Modifier) {
+    if (kind == "checklist") {
+        Canvas(modifier) {
+            val stroke = size.width / 12f
+            for (y in listOf(.28f, .5f, .72f)) {
+                val joint = Offset(size.width * .24f, size.height * (y + .055f))
+                drawLine(tint, Offset(size.width * .15f, size.height * y), joint, stroke, StrokeCap.Round)
+                drawLine(tint, joint, Offset(size.width * .37f, size.height * (y - .07f)), stroke, StrokeCap.Round)
+                drawLine(tint, Offset(size.width * .51f, size.height * y), Offset(size.width * .86f, size.height * y), stroke, StrokeCap.Round)
+            }
+        }
+        return
+    }
     val outline = iconOutlines.getValue(kind)
     val paths = remember(kind) {
         outline.paths.map { (data, width) -> PathParser().parsePathString(data).toPath() to width }

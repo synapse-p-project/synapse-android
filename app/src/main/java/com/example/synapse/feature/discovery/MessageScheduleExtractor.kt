@@ -41,6 +41,22 @@ internal fun extractSchedule(message: String, today: LocalDate): ExtractedSchedu
     )
 }
 
+internal data class MessageDiscovery(val type: DiscoveryType, val draft: ExtractedSchedule)
+
+private val DeadlinePhrase = Regex("""까지|마감|기한""")
+private val TaskAction = Regex("""제출|작성|완성|완료|준비|제작|제공|회신""")
+private val ActionRequest = Regex("""해\s*주|해야|부탁|바랍니다|제출\s*요청""")
+
+internal fun analyzeTestMessage(message: String, today: LocalDate): MessageDiscovery {
+    val extracted = extractSchedule(message, today)
+    val isTask = TaskAction.containsMatchIn(message) &&
+        (DeadlinePhrase.containsMatchIn(message) || ActionRequest.containsMatchIn(message))
+    if (!isTask) return MessageDiscovery(DiscoveryType.Schedule, extracted)
+    val title = TimeExpression.replace(DateExpression.replace(message, ""), "")
+        .trim().removePrefix("까지").trim().trimEnd('.', '!', '?')
+    return MessageDiscovery(DiscoveryType.Task, extracted.copy(title = title, place = ""))
+}
+
 private fun resolveDate(match: MatchResult, today: LocalDate): LocalDate? {
     fun part(name: String) = match.groups[name]?.value
     when (part("relative")) {

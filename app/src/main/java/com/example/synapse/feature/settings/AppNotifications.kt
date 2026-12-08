@@ -46,7 +46,8 @@ internal fun openExactAlarmSettings(context: Context): Boolean {
 
 internal enum class NotificationDestination(val action: String, val idExtra: String, val authority: String) {
     Discovery("com.example.synapse.OPEN_DISCOVERY", "com.example.synapse.DISCOVERY_ID", "discovery"),
-    Schedule("com.example.synapse.OPEN_SCHEDULE", "com.example.synapse.SCHEDULE_ID", "schedule");
+    Schedule("com.example.synapse.OPEN_SCHEDULE", "com.example.synapse.SCHEDULE_ID", "schedule"),
+    Task("com.example.synapse.OPEN_TASK", "com.example.synapse.TASK_ID", "task");
 
     fun makeIntent(context: Context, id: String, accountId: String) = Intent(context, MainActivity::class.java).apply {
         action = this@NotificationDestination.action
@@ -141,18 +142,20 @@ private fun postDiscoveryNotification(context: Context, item: DiscoveryItem, acc
             event.time?.format(DiscoveryTimeLabel),
             event.place.takeIf { it.isNotBlank() },
         ).joinToString(" · ")
+        val typeLabel = item.type.label
         val previewEnabled = settings.discoveryNotificationPreviewEnabled()
-        val content = details.takeIf { it.isNotBlank() } ?: "새로운 일정 정보를 확인해 보세요."
+        val content = details.takeIf { it.isNotBlank() } ?: "새로운 ${typeLabel} 정보를 확인해 보세요."
         val intent = NotificationDestination.Discovery.makeIntent(context, item.id, accountId)
         val target = PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE)
         val genericPreview = NotificationCompat.Builder(context, GeneralChannelId)
             .setSmallIcon(R.drawable.ic_discovery_notification)
-            .setContentTitle(context.brandedNotificationTitle("새로운 일정 정보가 있어요"))
+            .setContentTitle(context.brandedNotificationTitle("새로운 ${typeLabel} 정보가 있어요"))
             .setContentText("새로운 발견 내용을 확인해 보세요.")
             .build()
         val notification = NotificationCompat.Builder(context, GeneralChannelId)
             .setSmallIcon(R.drawable.ic_discovery_notification)
-            .setContentTitle(context.brandedNotificationTitle("새로운 일정을 발견했어요!"))
+            .setContentTitle(context.brandedNotificationTitle(if (item.type == com.example.synapse.feature.discovery.DiscoveryType.Task)
+                "새로운 할 일을 발견했어요!" else "새로운 일정을 발견했어요!"))
             .setContentText(content)
             .setStyle(NotificationCompat.BigTextStyle().bigText(content))
             .setVisibility(if (previewEnabled) NotificationCompat.VISIBILITY_PUBLIC else NotificationCompat.VISIBILITY_PRIVATE)

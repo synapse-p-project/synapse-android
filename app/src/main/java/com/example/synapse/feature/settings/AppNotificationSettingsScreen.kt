@@ -31,6 +31,7 @@ import com.example.synapse.feature.discovery.DiscoveryStore
 import com.example.synapse.feature.schedule.ScheduleReminders
 import com.example.synapse.feature.schedule.canScheduleExactReminders
 import com.example.synapse.feature.today.LineIcon
+import com.example.synapse.feature.task.TaskReminders
 
 @Composable
 internal fun AppNotificationSettingsScreen(accountId: String, onBack: () -> Unit) {
@@ -39,6 +40,7 @@ internal fun AppNotificationSettingsScreen(accountId: String, onBack: () -> Unit
     val settings = remember(context) { SettingsPreferences(context, accountId) }
     var status by remember(context) { mutableStateOf(appNotificationStatus(context)) }
     var exactAllowed by remember(context) { mutableStateOf(canScheduleExactReminders(context)) }
+    var taskEnabled by remember(settings) { mutableStateOf(settings.taskRemindersEnabled()) }
     var scheduleEnabled by remember(settings) { mutableStateOf(settings.scheduleRemindersEnabled()) }
     var kakaoEnabled by remember(settings) { mutableStateOf(settings.kakaoDiscoveryNotificationsEnabled()) }
     var smsEnabled by remember(settings) { mutableStateOf(settings.smsDiscoveryNotificationsEnabled()) }
@@ -57,6 +59,7 @@ internal fun AppNotificationSettingsScreen(accountId: String, onBack: () -> Unit
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         status = appNotificationStatus(context)
     }
+    val taskReminders = remember(context, accountId) { TaskReminders(context, accountId) }
     val reminders = remember(context) { ScheduleReminders(context, accountId) }
     val store = remember(context) { DiscoveryStore(context, accountId) }
 
@@ -73,6 +76,12 @@ internal fun AppNotificationSettingsScreen(accountId: String, onBack: () -> Unit
                     scheduleEnabled = enabled
                     settings.saveScheduleRemindersEnabled(enabled)
                     if (enabled) reminders.restore() else store.schedules().forEach { reminders.cancel(it.id) }
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = SettingsOutline)
+                CompactSwitchRow("할 일 알림", checked = taskEnabled) { enabled ->
+                    taskEnabled = enabled
+                    settings.saveTaskRemindersEnabled(enabled)
+                    if (enabled) taskReminders.restore() else taskReminders.cancelAll()
                 }
                 HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = SettingsOutline)
                 CompactSwitchRow(

@@ -1,6 +1,11 @@
 package com.example.synapse.feature.discovery
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.unit.dp
 import com.example.synapse.feature.schedule.rememberDiscardableBack
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -53,9 +58,15 @@ internal fun TestMessageReviewScreen(
     original: String,
     referenceDate: LocalDate,
     onBack: () -> Unit,
-    onSave: (DiscoveredEvent, String) -> Boolean,
+    item: DiscoveryItem? = null,
+    onSave: (ExtractedSchedule, String, DiscoveryType, String) -> Boolean,
 ) {
-    val result = remember(original, referenceDate) { extractSchedule(original, referenceDate) }
+    val analysis = remember(original, referenceDate) { analyzeTestMessage(original, referenceDate) }
+    val result = item?.details ?: analysis.draft
+    val initialType = item?.type ?: analysis.type
+    var type by rememberSaveable { mutableStateOf(initialType) }
+    var memo by rememberSaveable { mutableStateOf(item?.memo.orEmpty()) }
+    val isTask = type == DiscoveryType.Task
     var title by rememberSaveable { mutableStateOf(result.title) }
     var day by rememberSaveable { mutableStateOf(result.date?.toEpochDay()) }
     var minuteOfDay by rememberSaveable { mutableStateOf(result.time?.let { it.hour * 60 + it.minute }) }
@@ -68,7 +79,8 @@ internal fun TestMessageReviewScreen(
     val focus = LocalFocusManager.current
 
     val requestBack = rememberDiscardableBack(
-        title != result.title || date != result.date || time != result.time || place != result.place || reviewed != original,
+        title != result.title || date != result.date || time != result.time || place != result.place ||
+            reviewed != original || type != initialType || memo != item?.memo.orEmpty(),
         onBack,
     )
     BackHandler(onBack = requestBack)
@@ -84,14 +96,14 @@ internal fun TestMessageReviewScreen(
         null -> Unit
     }
 
-    DiscoveryPage("분석 결과 확인", requestBack, actions = {
+    DiscoveryPage(if (item == null) "분석 결과 확인" else "발견 정보 수정", requestBack, actions = {
         ScheduleActionButton(
-            "AI 발견에 추가",
-            enabled = title.isNotBlank() && date != null && time != null && !duplicate,
+            if (item == null) "AI 발견에 추가" else "저장",
+            enabled = title.isNotBlank() && (isTask || date != null && time != null) && !duplicate,
             onClick = {
-                if (date != null && time != null) {
+                if (isTask || date != null && time != null) {
                     focus.clearFocus()
-                    duplicate = !onSave(DiscoveredEvent(title.trim(), date, time, place.trim()), reviewed)
+                    duplicate = !onSave(ExtractedSchedule(title.trim(), date, time, if (isTask) "" else place.trim()), reviewed, type, memo)
                 }
             },
         )
@@ -99,24 +111,37 @@ internal fun TestMessageReviewScreen(
         Text(
             when {
                 duplicate -> "이미 추가된 메시지예요. 기존 발견 정보와 등록 상태를 유지했어요."
-                title.isBlank() || date == null || time == null -> "제목, 날짜, 시간 중 비어 있는 항목을 직접 입력해 주세요."
+                title.isBlank() || !isTask && (date == null || time == null) -> "제목, 날짜, 시간 중 비어 있는 항목을 직접 입력해 주세요."
                 else -> "추출한 정보를 확인하고 필요한 내용을 수정해 주세요."
             },
             color = MaterialTheme.colorScheme.onSurface,
             fontSize = 14.sp,
             lineHeight = 21.sp,
         )
-        EditField("일정 제목", title, { title = it }, placeholder = "일정 제목을 입력해 주세요")
-        PickerField("날짜", date?.format(ReviewDate) ?: "날짜를 선택해 주세요", "calendar") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            DiscoveryType.entries.forEach { option ->
+                FilterChip(selected = option == type, onClick = { type = option; duplicate = false }, label = { Text(option.label) })
+            }
+        }
+        EditField("${type.label} 제목", title, { title = it }, placeholder = "제목을 입력해 주세요")
+        PickerField(if (isTask) "마감 날짜" else "날짜", date?.format(ReviewDate) ?: "날짜를 선택해 주세요", "calendar") {
             focus.clearFocus()
             picker = ReviewPicker.Date
         }
-        PickerField("시간", time?.format(DiscoveryTimeLabel) ?: "시간을 선택해 주세요", "clock") {
+        PickerField(if (isTask) "마감 시간" else "시간", time?.format(DiscoveryTimeLabel) ?: if (isTask) "시간 미정" else "시간을 선택해 주세요", "clock") {
             focus.clearFocus()
             picker = ReviewPicker.Time
         }
-        EditField("장소", place, { place = it }, icon = "pin", placeholder = "장소를 입력해 주세요 (선택)")
-        EditField("원본 메시지", reviewed, { reviewed = it }, singleLine = false, minLines = 3)
-        Text("여기서 메시지를 수정해도 처음 입력한 원본은 그대로 저장돼요.", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+        if (!isTask) EditField("장소", place, { place = it }, icon = "pin", placeholder = "장소를 입력해 주세요 (선택)")
+        if (isTask && time != null) TextButton(onClick = { minuteOfDay = null }) { Text("시간 미정으로 변경") }
+        if (isTask && date != null) TextButton(onClick = { day = null }) { Text("마감 날짜 지우기") }
+        if (isTask || item != null) EditField("메모", memo, { memo = it }, singleLine = false)
+        if (item == null) {
+            EditField("원본 메시지", reviewed, { reviewed = it }, singleLine = false, minLines = 3)
+            Text("여기서 메시지를 수정해도 처음 입력한 원본은 그대로 저장돼요.", color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp)
+        } else {
+            Text("원본 메시지")
+            Text(original)
+        }
     }
 }

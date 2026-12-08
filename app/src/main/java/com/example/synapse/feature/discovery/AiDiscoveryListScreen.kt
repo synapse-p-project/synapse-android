@@ -1,5 +1,6 @@
 package com.example.synapse.feature.discovery
 
+import com.example.synapse.feature.task.TaskTypeBadge
 import com.example.synapse.ui.DiscoveryBadge
 import com.example.synapse.ui.NoticeSnackbarHost
 import com.example.synapse.ui.rememberDeviceDate
@@ -105,9 +106,9 @@ internal fun AiDiscoveryListScreen(
     val activeEntries = discoveriesForFilter(entries, DiscoveryFilter.All, source)
     val visible = discoveriesForFilter(entries, filter, source)
     val description = when (source) {
-        DiscoverySource.KakaoTalk -> "카카오톡에서 발견한 일정 정보를 확인하세요."
-        DiscoverySource.Sms -> "SMS에서 발견한 일정 정보를 확인하세요."
-        else -> "메시지에서 발견한 일정 정보를 확인하세요."
+        DiscoverySource.KakaoTalk -> "카카오톡에서 발견한 일정과 할 일을 확인하세요."
+        DiscoverySource.Sms -> "SMS에서 발견한 일정과 할 일을 확인하세요."
+        else -> "메시지에서 발견한 일정과 할 일을 확인하세요."
     }
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -203,7 +204,14 @@ internal fun AiDiscoveryListScreen(
 }
 
 @Composable
-private fun DiscoveryFilterChip(label: String, active: Boolean, compact: Boolean, onClick: () -> Unit) {
+internal fun DiscoveryFilterChip(
+    label: String,
+    active: Boolean,
+    compact: Boolean,
+    modifier: Modifier = Modifier,
+    constrained: Boolean = false,
+    onClick: () -> Unit,
+) {
     val bringIntoView = remember { BringIntoViewRequester() }
     LaunchedEffect(active) {
         if (active) {
@@ -213,16 +221,16 @@ private fun DiscoveryFilterChip(label: String, active: Boolean, compact: Boolean
     }
     Surface(
         onClick = onClick,
-        modifier = Modifier.bringIntoViewRequester(bringIntoView).semantics { selected = active },
+        modifier = modifier.bringIntoViewRequester(bringIntoView).semantics { selected = active },
         color = if (active) Accent else MaterialTheme.colorScheme.surface,
         shape = CircleShape,
         border = if (active) null else BorderStroke(1.dp, Outline),
     ) {
         Box(
-            Modifier.heightIn(min = 48.dp).padding(horizontal = if (compact) 12.dp else 16.dp, vertical = 10.dp),
+            Modifier.heightIn(min = 48.dp).padding(horizontal = if (constrained) 4.dp else if (compact) 12.dp else 16.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(label, style = DiscoveryTextStyle, color = if (active) Color.White else Muted, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(label, style = DiscoveryTextStyle, color = if (active) Color.White else Muted, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = if (constrained) Int.MAX_VALUE else 1, textAlign = TextAlign.Center)
         }
     }
 }
@@ -233,6 +241,7 @@ private fun DiscoveryListCard(entry: DiscoveryListEntry, onClick: () -> Unit) {
     val item = entry.item
     val event = item.details
     val badgeLabel = when {
+        entry.taskInTrash -> "연결 할 일 휴지통에 있음"
         entry.scheduleInTrash -> "연결 일정 휴지통에 있음"
         entry.status == DiscoveryStatus.Registered -> "등록 완료"
         else -> "미등록"
@@ -262,7 +271,7 @@ private fun DiscoveryListCard(entry: DiscoveryListEntry, onClick: () -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     LineIcon("calendar", Muted, Modifier.size(14.dp))
                     val date = event.date?.format(EventDate) ?: "날짜 확인 필요"
-                    val time = event.time?.format(DiscoveryTimeLabel) ?: "시간 확인 필요"
+                    val time = event.time?.format(DiscoveryTimeLabel) ?: if (item.type == DiscoveryType.Task) "시간 미정" else "시간 확인 필요"
                     Text("$date · $time", style = DiscoveryTextStyle, color = Muted, fontSize = 15.sp, lineHeight = 22.sp)
                 }
                 when (item.source) {
@@ -274,6 +283,7 @@ private fun DiscoveryListCard(entry: DiscoveryListEntry, onClick: () -> Unit) {
                     }
                     else -> DiscoveryBadge(item.source.label)
                 }
+                TaskTypeBadge(item.type == DiscoveryType.Task)
             }
         }
     }
@@ -287,14 +297,14 @@ private fun FilterEmptyState(filter: DiscoveryFilter) {
         DiscoveryFilter.New -> "새로운 발견 정보가 없어요"
     }
     val description = when (filter) {
-        DiscoveryFilter.Registered -> "발견 정보에서 일정에 등록한 항목을 여기서 확인할 수 있어요."
-        else -> "메시지에서 새로운 일정이 발견되면 여기에 표시돼요."
+        DiscoveryFilter.Registered -> "발견 정보에서 등록한 일정과 할 일을 확인할 수 있어요."
+        else -> "메시지에서 발견한 일정과 할 일이 여기에 표시돼요."
     }
     DiscoveryEmptyState(title, description) { LineIcon("spark", Accent, Modifier.size(24.dp)) }
 }
 
 @Composable
-private fun DiscoveryEmptyState(title: String, description: String, icon: @Composable () -> Unit) {
+internal fun DiscoveryEmptyState(title: String, description: String? = null, icon: @Composable () -> Unit) {
     Column(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -304,12 +314,12 @@ private fun DiscoveryEmptyState(title: String, description: String, icon: @Compo
             icon()
         }
         Text(title, style = DiscoveryTextStyle, color = Ink, fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
-        Text(description, style = DiscoveryTextStyle, color = Muted, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
+        if (description != null) Text(description, style = DiscoveryTextStyle, color = Muted, fontSize = 15.sp, lineHeight = 22.sp, textAlign = TextAlign.Center)
     }
 }
 
 @Composable
-private fun TrashFilterChip(active: Boolean, onClick: () -> Unit) {
+internal fun TrashFilterChip(active: Boolean, onClick: () -> Unit) {
     val bringIntoView = remember { BringIntoViewRequester() }
     LaunchedEffect(active) {
         if (active) {
@@ -384,7 +394,7 @@ private fun TrashContent(
         if (entries.isEmpty()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    DiscoveryEmptyState("휴지통이 비어 있어요", "삭제한 정보와 일정은 여기에 표시돼요.") {
+                    DiscoveryEmptyState("휴지통이 비어 있어요", "삭제한 정보, 일정, 할 일은 여기에 표시돼요.") {
                         TrashIcon(Accent, Modifier.size(24.dp))
                     }
                 }
@@ -420,7 +430,7 @@ private fun discoverySourceTint(source: DiscoverySource?): Color = when (source)
 }
 
 @Composable
-private fun TrashCard(item: TrashEntry, currentYear: Int, onRestore: () -> Unit, onDelete: () -> Unit) {
+internal fun TrashCard(item: TrashEntry, currentYear: Int, onRestore: () -> Unit, onDelete: () -> Unit) {
     val cardOutline = synapseColor(Color(0xFFDFE2F3), Color(0xFF373C55))
     val sourceLabel = if (item.source == DiscoverySource.TestMessage) "테스트 데이터" else item.sourceLabel
     val sourceTint = discoverySourceTint(item.source)
@@ -430,7 +440,7 @@ private fun TrashCard(item: TrashEntry, currentYear: Int, onRestore: () -> Unit,
         DiscoverySource.TestMessage, DiscoverySource.Example, DiscoverySource.DebugFixture -> Lavender
         null -> synapseColor(Color(0xFFF0F1F6), Color(0xFF303446))
     }
-    val restoreTint = synapseColor(Accent, Color(0xFFB9C2FF))
+    val restoreTint = synapseColor(Color(0xFF5B6BD6), Color(0xFFB9C2FF))
     val deleteTint = TrashTint
     val deletedTint = synapseColor(Color(0xFF73788D), Color(0xFF9CA5BD))
 
@@ -454,7 +464,11 @@ private fun TrashCard(item: TrashEntry, currentYear: Int, onRestore: () -> Unit,
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        val icon = if (item.key.kind == TrashKind.Schedule) "calendar-check" else "spark"
+                        val icon = when (item.key.kind) {
+                            TrashKind.Schedule -> "calendar-check"
+                            TrashKind.Task -> "checklist"
+                            TrashKind.Discovery -> "spark"
+                        }
                         LineIcon(icon, Muted, Modifier.size(16.dp))
                         Text(item.key.kind.label, Modifier.weight(1f, fill = false), style = DiscoveryTextStyle,
                             color = Muted, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.Medium)
@@ -464,10 +478,11 @@ private fun TrashCard(item: TrashEntry, currentYear: Int, onRestore: () -> Unit,
             Text(item.details.title, style = DiscoveryTextStyle, color = Ink, fontSize = 18.sp,
                 lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
             val date = item.details.date?.format(EventDate) ?: "날짜 확인 필요"
-            val time = item.details.time?.format(DiscoveryTimeLabel) ?: "시간 확인 필요"
+            val time = item.details.time?.format(DiscoveryTimeLabel)
+                ?: if (item.key.kind == TrashKind.Task) "시간 미정" else "시간 확인 필요"
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 LineIcon("calendar", Muted, Modifier.size(14.dp))
-                Text("$date · $time", Modifier.weight(1f), style = DiscoveryTextStyle, color = Muted,
+                Text("$date · $time" + if (item.completed) " · 완료" else "", Modifier.weight(1f), style = DiscoveryTextStyle, color = Muted,
                     fontSize = 14.sp, lineHeight = 20.sp)
             }
             val deletedDate = item.deletedAt?.atZone(ZoneId.systemDefault())?.let { deleted ->
@@ -480,11 +495,11 @@ private fun TrashCard(item: TrashEntry, currentYear: Int, onRestore: () -> Unit,
             }
             HorizontalDivider(color = cardOutline)
             Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TrashActionButton(
+                RecordActionButton(
                     "복원", onRestore, Modifier.weight(1f).fillMaxHeight(),
                     container = synapseColor(Color(0xFFEBEDFC), Color(0xFF2D355D)), foreground = restoreTint,
                 ) { TrashRestoreIcon(restoreTint, Modifier.size(16.dp)) }
-                TrashActionButton(
+                RecordActionButton(
                     "영구 삭제", onDelete, Modifier.weight(1f).fillMaxHeight(),
                     container = TrashTintBackground, foreground = deleteTint,
                 ) { TrashIcon(deleteTint, Modifier.size(16.dp)) }

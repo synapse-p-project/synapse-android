@@ -12,7 +12,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.TextButton
+import androidx.compose.ui.text.style.TextAlign
+import com.example.synapse.feature.task.TaskMint
+import com.example.synapse.feature.today.LineIcon
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -193,6 +198,26 @@ internal fun ScheduleDialog(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    ScheduleDialogSurface(title, onDismiss) {
+        content()
+        Row(
+            Modifier.fillMaxWidth().padding(top = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            ScheduleActionButton(dismissLabel, onDismiss, Modifier.weight(1f), container = Neutral, foreground = colors.onSurface)
+            ScheduleActionButton(confirmLabel, onConfirm, Modifier.weight(1f), container = confirmColor)
+        }
+    }
+}
+
+@Composable
+private fun ScheduleDialogSurface(
+    title: String,
+    onDismiss: () -> Unit,
+    centerTitle: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
     Dialog(onDismissRequest = onDismiss) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0.45f) }
@@ -206,16 +231,59 @@ internal fun ScheduleDialog(
                 Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Text(title, color = colors.onSurface, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(title, Modifier.fillMaxWidth(), color = colors.onSurface, fontSize = 20.sp,
+                    fontWeight = FontWeight.Bold, textAlign = if (centerTitle) TextAlign.Center else TextAlign.Start)
                 content()
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    ScheduleActionButton(dismissLabel, onDismiss, Modifier.weight(1f), container = Neutral, foreground = colors.onSurface)
-                    ScheduleActionButton(confirmLabel, onConfirm, Modifier.weight(1f), container = confirmColor)
-                }
             }
+        }
+    }
+}
+
+@Composable
+internal fun RegistrationTypeDialog(onDismiss: () -> Unit, onSchedule: () -> Unit, onTask: () -> Unit) {
+    ScheduleDialogSurface("새로 등록하기", onDismiss, centerTitle = true) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            RegistrationChoice("일정", "calendar", MaterialTheme.colorScheme.primary,
+                synapseColor(Color(0xFFEBEDFC), Color(0xFF282D4B)), Modifier.weight(1f), onSchedule)
+            RegistrationChoice("할 일", "checklist", TaskMint,
+                synapseColor(Color(0xFFE3F4ED), Color(0xFF203C34)), Modifier.weight(1f), onTask)
+        }
+        TextButton(
+            onClick = onDismiss,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+            shape = RoundedCornerShape(14.dp),
+            colors = ButtonDefaults.textButtonColors(containerColor = Neutral, contentColor = MaterialTheme.colorScheme.onSurface),
+        ) {
+            Text("취소", fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+@Composable
+private fun RegistrationChoice(
+    label: String,
+    icon: String,
+    tint: Color,
+    iconBackground: Color,
+    modifier: Modifier,
+    onClick: () -> Unit,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxHeight(),
+        color = MaterialTheme.colorScheme.surface,
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, Outline),
+    ) {
+        Column(
+            Modifier.padding(horizontal = 8.dp, vertical = 16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterVertically),
+        ) {
+            Box(Modifier.size(56.dp).background(iconBackground, CircleShape), contentAlignment = Alignment.Center) {
+                LineIcon(icon, tint, Modifier.size(28.dp))
+            }
+            Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
         }
     }
 }

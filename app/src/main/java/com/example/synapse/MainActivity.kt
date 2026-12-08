@@ -1,4 +1,4 @@
-﻿package com.example.synapse
+package com.example.synapse
 
 import android.app.NotificationManager
 import android.content.Intent
@@ -24,6 +24,7 @@ import com.example.synapse.feature.settings.registerAppNotificationChannel
 import com.example.synapse.feature.settings.registerScheduleNotificationChannel
 import com.example.synapse.feature.sync.ServerSync
 import com.example.synapse.ui.theme.SynapseTheme
+import com.example.synapse.feature.task.registerTaskNotificationChannel
 
 class MainActivity : ComponentActivity() {
     private var pendingNotification by mutableStateOf<NotificationTarget?>(null)
@@ -55,6 +56,7 @@ class MainActivity : ComponentActivity() {
         registerAppNotificationChannel(this)
         registerScheduleNotificationChannel(this)
         ServerSync.get(this).flush()
+        registerTaskNotificationChannel(this)
         enableEdgeToEdge()
         val settings = ThemePreferences(this)
         setContent {

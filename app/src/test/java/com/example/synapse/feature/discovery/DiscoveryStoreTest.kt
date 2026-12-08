@@ -1,5 +1,10 @@
 package com.example.synapse.feature.discovery
 
+import com.example.synapse.feature.task.*
+import com.example.synapse.feature.settings.SettingsPreferences
+import java.time.ZoneOffset
+
+
 import android.content.SharedPreferences
 import com.example.synapse.feature.auth.accountStorageName
 import com.example.synapse.feature.schedule.ReminderOption
@@ -18,6 +23,8 @@ import java.time.LocalTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class DiscoveryStoreTest {
@@ -831,6 +838,149 @@ class DiscoveryStoreTest {
         assertEquals(1, snapshots.size)
         assertTrue(scheduleCalendarDay(snapshots.single().entries, day).markedDays.isEmpty())
         unsubscribe()
+    }
+
+    @Test
+    fun taskChangesAreObservedAndPersistAcrossReloadWithoutChangingSchedules() {
+        val prefs = fakePreferences(mutableMapOf())
+        val store = DiscoveryStore(prefs)
+        val secondAccount = DiscoveryStore(fakePreferences(mutableMapOf()))
+        val existing = store.addManualSchedule(SampleDiscovery)
+        val initial = TaskInput("  보고서 제출  ", SampleDiscovery.date)
+        assertNull(store.tasks.add(initial.copy(title = " ")))
+        assertNull(store.tasks.add(initial.copy(date = null)))
+        assertNull(store.tasks.add(initial.copy(reminder = TaskReminder.AtDue)))
+        val snapshots = mutableListOf<List<TaskEntry>>()
+        val unsubscribe = store.tasks.observe { snapshots.add(it) }
+        val task = checkNotNull(store.tasks.add(initial))
+        assertEquals("보고서 제출", task.title)
+        assertNull(task.time)
+        assertEquals(task, DiscoveryStore(prefs).tasks.entries().single())
+        assertTrue(secondAccount.tasks.entries().isEmpty())
+        val changed = checkNotNull(store.tasks.update(task.id, initial.copy(memo = "최종본\n검토")))
+        assertEquals(task.id, changed.id)
+        assertEquals(task.createdAt, changed.createdAt)
+        assertTrue(checkNotNull(store.tasks.toggle(task.id)).completed)
+        assertTrue(snapshots.last().single().completed)
+        assertFalse(checkNotNull(store.tasks.toggle(task.id)).completed)
+        assertNull(snapshots.last().single().completedAt)
+        assertEquals(existing.id, DiscoveryStore(prefs).schedules().single().id)
+        unsubscribe()
+    }
+
+    @Test
+    fun taskTrashRestoresCompletedStateAndFiltersBySource() {
+        val store = DiscoveryStore(fakePreferences(mutableMapOf()))
+        val input = TaskInput("자료 준비", SampleDiscovery.date)
+        val sms = checkNotNull(store.tasks.add(input, DiscoverySource.Sms, "sms-id"))
+        val kakao = checkNotNull(store.tasks.add(input, DiscoverySource.KakaoTalk, "kakao-id"))
+        val manual = checkNotNull(store.tasks.add(input))
+        val schedule = store.addManualSchedule(SampleDiscovery)
+        store.tasks.toggle(sms.id)
+        listOf(sms, kakao, manual).forEach { assertNotNull(store.tasks.delete(it.id)) }
+        assertTrue(pendingTasks(store.tasks.entries()).isEmpty())
+        assertTrue(completedTasks(store.tasks.entries()).isEmpty())
+        assertEquals(listOf(sms.id), trashForSource(store.trashEntries(), DiscoverySource.Sms).map { it.key.id })
+        assertTrue(store.restoreTrashEntry(TrashKey(TrashKind.Task, sms.id)))
+        assertEquals(sms.id, completedTasks(store.tasks.entries()).single().id)
+        assertTrue(store.emptyTrash(DiscoverySource.KakaoTalk))
+        assertEquals(setOf(sms.id, manual.id), store.tasks.entries().map { it.id }.toSet())
+        assertFalse(store.tasks.permanentlyDelete(sms.id))
+        assertEquals(listOf(manual.id), store.tasks.emptyTrash { true })
+        assertEquals(schedule.id, store.schedules().single().id)
+    }
+
+    @Test
+    fun typedDiscoveryKeepsOptionalFieldsAndBlocksDuplicateRegistration() {
+        val store = DiscoveryStore(fakePreferences(mutableMapOf()))
+        val date = SampleDiscovery.date
+        val original = "보고서를 제출해 주세요"
+        val draft = ExtractedSchedule("보고서 제출", null, null, "")
+        assertTrue(store.addTestDraft(original, "", draft, date.atStartOfDay(), DiscoveryType.Task))
+        val item = store.testMessages().single()
+        assertEquals(DiscoveryType.Task, item.type)
+        assertNull(item.details.date)
+        assertNull(item.details.time)
+        assertNull(store.addTaskFromDiscovery(item.id, TaskInput(draft.title, null)))
+        val input = TaskInput(draft.title, date)
+        val task = checkNotNull(store.addTaskFromDiscovery(item.id, input))
+        assertNull(task.time)
+        assertNull(store.addTaskFromDiscovery(item.id, input))
+        assertFalse(store.updateDiscoveryDraft(item.id, draft, "", DiscoveryType.Schedule))
+        assertNull(store.register(item.id, SampleDiscovery))
+        assertTrue(store.schedules().isEmpty())
+        assertNotNull(store.tasks.delete(task.id))
+        val trashed = discoveryListEntries(listOf(item), emptySet(), emptySet(), tasks = store.tasks.entries()).single()
+        assertTrue(trashed.taskInTrash)
+        assertNull(store.addTaskFromDiscovery(item.id, input))
+        assertNotNull(store.tasks.restore(task.id))
+        val restored = discoveryListEntries(listOf(item), emptySet(), emptySet(), tasks = store.tasks.entries()).single()
+        assertEquals(DiscoveryStatus.Registered, restored.status)
+        store.tasks.delete(task.id)
+        assertTrue(store.tasks.permanentlyDelete(task.id))
+        val unlinked = discoveryListEntries(listOf(item), emptySet(), emptySet(), tasks = store.tasks.entries()).single()
+        assertEquals(DiscoveryStatus.New, unlinked.status)
+        val registeredAgain = checkNotNull(store.addTaskFromDiscovery(item.id, input))
+        assertTrue(store.deleteDiscovery(item.id))
+        assertTrue(store.permanentlyDelete(TrashKey(TrashKind.Discovery, item.id)))
+        assertEquals(registeredAgain.id, store.tasks.entries().single().id)
+        assertNull(store.tasks.entries().single().discoveryId)
+    }
+
+    @Test
+    fun editedDiscoveryTypeAndMemoSurviveReloadAndPreserveOriginal() {
+        val prefs = fakePreferences(mutableMapOf())
+        val store = DiscoveryStore(prefs)
+        val date = SampleDiscovery.date
+        val original = "회의 원문"
+        assertTrue(store.addTestMessage(original, "", SampleDiscovery, date.atStartOfDay()))
+        val item = store.testMessages().single()
+        assertEquals(DiscoveryType.Schedule, item.type)
+        assertTrue(store.updateDiscoveryDraft(item.id, ExtractedSchedule("회의 자료 준비", date, null, "회의실"),
+            "검토용", DiscoveryType.Task))
+        val reloaded = DiscoveryStore(prefs)
+        val updated = reloaded.withDraftEdits(reloaded.testMessages().single())
+        assertEquals(DiscoveryType.Task, updated.type)
+        assertEquals(original, updated.message)
+        assertEquals("", updated.details.place)
+        assertEquals("검토용", updated.memo)
+    }
+
+    @Test
+    fun taskAlertPreferenceIsIndependentAndAccountScoped() {
+        val prefs = fakePreferences(mutableMapOf())
+        val first = SettingsPreferences(prefs)
+        val other = SettingsPreferences(fakePreferences(mutableMapOf()))
+        assertTrue(first.taskRemindersEnabled())
+        first.saveTaskRemindersEnabled(false)
+        assertFalse(SettingsPreferences(prefs).taskRemindersEnabled())
+        assertTrue(first.scheduleRemindersEnabled())
+        assertTrue(other.taskRemindersEnabled())
+        first.saveScheduleRemindersEnabled(false)
+        first.saveTaskRemindersEnabled(true)
+        assertFalse(first.scheduleRemindersEnabled())
+        assertTrue(first.taskRemindersEnabled())
+    }
+
+    @Test
+    fun reminderIsEligibleAgainAfterCompletionCancellationOrRestoreWithNewRevision() {
+        val store = DiscoveryStore(fakePreferences(mutableMapOf())).tasks
+        val now = java.time.Instant.parse("2026-12-09T00:00:00Z")
+        val task = checkNotNull(store.add(TaskInput("알림", java.time.LocalDate.of(2026, 12, 10), reminder = TaskReminder.DueMorning)))
+        val initial = task.futureReminder(now, ZoneOffset.UTC)
+        assertNotNull(initial)
+        val completed = checkNotNull(store.toggle(task.id))
+        assertNull(completed.futureReminder(now, ZoneOffset.UTC))
+        assertFalse(store.consume(task.id, task.reminderRevision))
+        val pending = checkNotNull(store.toggle(task.id))
+        assertEquals(initial, pending.futureReminder(now, ZoneOffset.UTC))
+        val deleted = checkNotNull(store.delete(task.id))
+        assertNull(deleted.futureReminder(now, ZoneOffset.UTC))
+        val restored = checkNotNull(store.restore(task.id))
+        assertEquals(initial, restored.futureReminder(now, ZoneOffset.UTC))
+        assertFalse(store.consume(task.id, pending.reminderRevision))
+        assertTrue(store.consume(task.id, restored.reminderRevision))
+        assertFalse(store.consume(task.id, restored.reminderRevision))
     }
 
     private fun fakePreferences(values: MutableMap<String, Any>): SharedPreferences {

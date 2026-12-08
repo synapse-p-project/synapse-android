@@ -1,6 +1,7 @@
 package com.example.synapse.feature.settings
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.example.synapse.feature.auth.accountStorageName
 import com.example.synapse.feature.discovery.DiscoverySource
 
@@ -31,8 +32,10 @@ internal enum class ThemePreference(val key: String, val label: String) {
     }
 }
 
-internal class SettingsPreferences(context: Context, accountId: String) {
-    private val preferences = context.getSharedPreferences(accountStorageName("app_settings", accountId), Context.MODE_PRIVATE)
+internal class SettingsPreferences(private val preferences: SharedPreferences) {
+    constructor(context: Context, accountId: String) : this(
+        context.getSharedPreferences(accountStorageName("app_settings", accountId), Context.MODE_PRIVATE),
+    )
 
     fun discoveryNotificationsEnabled(): Boolean = preferences.getBoolean("discovery_notifications", true)
 
@@ -52,6 +55,12 @@ internal class SettingsPreferences(context: Context, accountId: String) {
 
     fun saveDiscoveryNotificationPreviewEnabled(enabled: Boolean) {
         preferences.edit().putBoolean("discovery_notification_preview", enabled).apply()
+    }
+
+    fun taskRemindersEnabled(): Boolean = preferences.getBoolean("task_reminders_enabled", true)
+
+    fun saveTaskRemindersEnabled(enabled: Boolean) {
+        preferences.edit().putBoolean("task_reminders_enabled", enabled).apply()
     }
 
     fun scheduleRemindersEnabled(): Boolean = preferences.getBoolean("schedule_reminders_enabled", true)

@@ -26,10 +26,10 @@ import androidx.compose.ui.window.Dialog
 import com.example.synapse.ui.theme.synapseColor
 
 internal val TrashTint: Color
-    @Composable get() = synapseColor(Color(0xFFB85A69), Color(0xFFF1A0AE))
+    @Composable get() = synapseColor(Color(0xFFC43D55), Color(0xFFF1A0AE))
 
 internal val TrashTintBackground: Color
-    @Composable get() = synapseColor(Color(0xFFFBEFF1), Color(0xFF432A36))
+    @Composable get() = synapseColor(Color(0xFFFBECEF), Color(0xFF432A36))
 
 @Composable
 internal fun TrashConfirmationDialog(
@@ -62,15 +62,15 @@ internal fun TrashConfirmationDialog(
                     fontSize = 14.sp, lineHeight = 21.sp)
                 Spacer(Modifier.height(16.dp))
                 Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TrashActionButton(
+                    RecordActionButton(
                         "취소", onDismiss, Modifier.weight(1f).fillMaxHeight(),
-                        container = synapseColor(Color(0xFFF0F1F6), Color(0xFF303446)),
+                        container = synapseColor(Color(0xFFEFF0F4), Color(0xFF303446)),
                         foreground = colors.onSurface,
                     )
-                    TrashActionButton(
+                    RecordActionButton(
                         confirmLabel, onConfirm, Modifier.weight(1f).fillMaxHeight(),
-                        container = synapseColor(Color(0xFFF7EAEE), Color(0xFF482C3A)),
-                        foreground = synapseColor(Color(0xFFA14B5C), Color(0xFFFFA9B9)),
+                        container = TrashTintBackground,
+                        foreground = TrashTint,
                     )
                 }
             }
@@ -79,10 +79,10 @@ internal fun TrashConfirmationDialog(
 }
 
 @Composable
-internal fun TrashActionButton(
+internal fun RecordActionButton(
     label: String,
     onClick: () -> Unit,
-    modifier: Modifier,
+    modifier: Modifier = Modifier.fillMaxWidth(),
     container: Color,
     foreground: Color,
     icon: (@Composable () -> Unit)? = null,
@@ -101,6 +101,16 @@ internal fun TrashActionButton(
         Text(label, fontSize = 14.sp, lineHeight = 19.sp, fontWeight = FontWeight.SemiBold,
             textAlign = TextAlign.Center)
     }
+}
+
+@Composable
+internal fun RecordEditButton(label: String, onClick: () -> Unit) {
+    RecordActionButton(label, onClick, container = MaterialTheme.colorScheme.primary, foreground = Color.White)
+}
+
+@Composable
+internal fun RecordDeleteButton(label: String, onClick: () -> Unit) {
+    RecordActionButton(label, onClick, container = TrashTintBackground, foreground = TrashTint)
 }
 
 @Composable

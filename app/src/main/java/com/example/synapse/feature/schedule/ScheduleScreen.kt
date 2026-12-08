@@ -1,6 +1,11 @@
 package com.example.synapse.feature.schedule
 
 import com.example.synapse.ui.NoticeSnackbarHost
+import com.example.synapse.feature.task.AgendaItem
+import com.example.synapse.feature.task.TaskEntry
+import com.example.synapse.feature.task.TaskMint
+import com.example.synapse.feature.task.agenda
+import com.example.synapse.feature.task.agendaDayMarkers
 import com.example.synapse.ui.DiscoveryBadge
 import com.example.synapse.ui.navigation.ScreenHeader
 import com.example.synapse.ui.theme.synapseColor
@@ -26,12 +31,15 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.synapse.feature.discovery.DiscoveryTimeLabel
@@ -62,6 +70,8 @@ internal fun ScheduleScreen(
     onOpenSchedule: (String) -> Unit,
     onAddSchedule: (LocalDate) -> Unit,
     snackbarHostState: SnackbarHostState,
+    tasks: List<TaskEntry> = emptyList(),
+    onOpenTask: (String) -> Unit = {},
 ) {
     val now = rememberDeviceDateTime()
     val today = now.toLocalDate()
@@ -78,7 +88,11 @@ internal fun ScheduleScreen(
     }
     val selectedDate = selectedEpochDay?.let(LocalDate::ofEpochDay) ?: today
     val month = YearMonth.from(selectedDate)
-    val calendarDay = remember(entries, selectedDate) { scheduleCalendarDay(entries, selectedDate) }
+    val agendaItems = remember(entries, tasks) { agenda(entries, tasks) }
+    val markers = remember(agendaItems, month) { agendaDayMarkers(agendaItems, month) }
+    val itemCard: @Composable (AgendaItem) -> Unit = { item ->
+        AgendaCard(item, showSchedulePlace = true, onOpenSchedule = onOpenSchedule, onOpenTask = onOpenTask)
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -123,37 +137,50 @@ internal fun ScheduleScreen(
                 }
             }
             if (showList) {
-                val upcoming = remember(entries, now) { upcomingSchedules(entries, now) }
+                val upcoming = agendaItems.filter { item ->
+                    item is AgendaItem.Task || java.time.LocalDateTime.of(item.date, item.time).isAfter(now)
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    Text("다가오는 일정", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    if (upcoming.isEmpty()) Text("다가오는 일정이 없어요.", color = Muted, fontSize = 13.sp)
-                    upcoming.groupBy { it.event.date }.forEach { (date, items) ->
+                    Text("일정 및 할 일", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    if (upcoming.isEmpty()) Text("표시할 일정과 할 일이 없어요.", color = Muted, fontSize = 13.sp)
+                    upcoming.groupBy { it.date }.forEach { (date, items) ->
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             val suffix = if (date == today) " · 오늘" else ""
                             Text("${date.monthValue}월 ${date.dayOfMonth}일$suffix", color = Muted, fontSize = 12.sp)
-                            items.forEach { entry -> ScheduleCard(entry) { onOpenSchedule(entry.id) } }
+                            items.forEach { itemCard(it) }
                         }
                     }
                 }
             } else {
-                MonthCalendar(
-                    month = month,
-                    selectedDay = selectedDate.dayOfMonth,
-                    markedDays = calendarDay.markedDays,
-                    onSelectDay = { selectedEpochDay = month.atDay(it).toEpochDay() },
-                    onAddSchedule = onAddSchedule,
-                    onChangeMonth = { selectedEpochDay = month.plusMonths(it).atDay(1).toEpochDay() },
-                    todayDay = today.dayOfMonth.takeIf { YearMonth.from(today) == month },
-                    onToday = { selectedEpochDay = null },
-                    datePickerExpanded = datePickerStart != null,
-                    onOpenDatePicker = { datePickerStart = selectedDate.toEpochDay() },
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    MonthCalendar(
+                        month = month,
+                        selectedDay = selectedDate.dayOfMonth,
+                        markedDays = markers.scheduleDays,
+                        taskDays = markers.taskDays,
+                        useDateHighlights = true,
+                        onSelectDay = { selectedEpochDay = month.atDay(it).toEpochDay() },
+                        onAddSchedule = onAddSchedule,
+                        onChangeMonth = { selectedEpochDay = month.plusMonths(it).atDay(1).toEpochDay() },
+                        todayDay = today.dayOfMonth.takeIf { YearMonth.from(today) == month },
+                        onToday = { selectedEpochDay = null },
+                        datePickerExpanded = datePickerStart != null,
+                        onOpenDatePicker = { datePickerStart = selectedDate.toEpochDay() },
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        CalendarHighlight(ScheduleHighlight, width = 18.dp)
+                        Text("일정", color = Muted, fontSize = 12.sp)
+                        Spacer(Modifier.width(6.dp))
+                        CalendarHighlight(TaskHighlight, width = 18.dp)
+                        Text("할 일", color = Muted, fontSize = 12.sp)
+                    }
+                }
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     val suffix = if (selectedDate == today) " · 오늘" else ""
                     Text(selectedDate.format(DateLabel) + suffix, color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    val items = calendarDay.entries
-                    if (items.isEmpty()) Text("등록된 일정이 없어요.", color = Muted, fontSize = 13.sp)
-                    items.forEach { entry -> ScheduleCard(entry) { onOpenSchedule(entry.id) } }
+                    val items = agendaItems.filter { it.date == selectedDate }
+                    if (items.isEmpty()) Text("등록된 일정과 할 일이 없어요.", color = Muted, fontSize = 13.sp)
+                    items.forEach { itemCard(it) }
                 }
             }
         }
@@ -182,7 +209,10 @@ internal fun MonthCalendar(
     datePickerExpanded: Boolean = false,
     onOpenDatePicker: (() -> Unit)? = null,
     onAddSchedule: ((LocalDate) -> Unit)? = null,
+    taskDays: Set<Int> = emptySet(),
+    useDateHighlights: Boolean = false,
 ) {
+    val dateNumberHeight = if (useDateHighlights) maxOf(34.dp, with(LocalDensity.current) { 18.sp.toDp() }) else 34.dp
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             val monthTitle = "${month.year}년 ${month.monthValue}월"
@@ -231,7 +261,7 @@ internal fun MonthCalendar(
             weeks.forEach { week ->
                 Row(Modifier.fillMaxWidth()) {
                     week.forEach { date ->
-                        Box(Modifier.weight(1f).height(42.dp), contentAlignment = Alignment.Center) {
+                        Box(Modifier.weight(1f).height(dateNumberHeight + 8.dp), contentAlignment = Alignment.Center) {
                             if (date != null) {
                                 val day = date.dayOfMonth
                                 val active = day == selectedDay
@@ -246,12 +276,15 @@ internal fun MonthCalendar(
                                         onClick = selectDay,
                                     )
                                 } else {
-                                    val addForDate = { onAddSchedule(date) }
+                                    val addForDate = {
+                                        selectDay()
+                                        onAddSchedule(date)
+                                    }
                                     Modifier.combinedClickable(
                                         interactionSource = interactionSource,
                                         indication = null,
                                         role = Role.Button,
-                                        onLongClickLabel = "이 날짜에 일정 추가",
+                                        onLongClickLabel = "이 날짜에 등록",
                                         onLongClick = addForDate,
                                         onDoubleClick = addForDate,
                                         hapticFeedbackEnabled = true,
@@ -265,15 +298,18 @@ internal fun MonthCalendar(
                                     }.then(touch),
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                 ) {
-                                    Box(
-                                        Modifier.size(34.dp)
-                                            .background(if (active) Accent else Color.Transparent, CircleShape)
-                                            .then(if (isToday && !active) Modifier.border(1.dp, Accent, CircleShape) else Modifier),
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Text(day.toString(), color = if (active) Color.White else Ink, fontSize = 14.sp)
+                                    if (useDateHighlights) {
+                                        HighlightedCalendarDate(day, active, isToday, day in markedDays, day in taskDays, dateNumberHeight)
+                                    } else {
+                                        Box(
+                                            Modifier.size(34.dp)
+                                                .background(if (active) Accent else Color.Transparent, CircleShape)
+                                                .then(if (isToday && !active) Modifier.border(1.dp, Accent, CircleShape) else Modifier),
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Text(day.toString(), color = if (active) Color.White else Ink, fontSize = 14.sp)
+                                        }
                                     }
-                                    if (day in markedDays) Spacer(Modifier.size(4.dp).background(Accent, CircleShape))
                                 }
                             }
                         }
@@ -282,6 +318,49 @@ internal fun MonthCalendar(
             }
         }
     }
+}
+
+private val ScheduleHighlight: Color
+    @Composable get() = synapseColor(Color(0xFFBFC8F6), Color(0xFF4D5785))
+private val TaskHighlight: Color
+    @Composable get() = synapseColor(Color(0xFFA8DFC9), Color(0xFF2C6455))
+
+@Composable
+private fun HighlightedCalendarDate(
+    day: Int,
+    selected: Boolean,
+    today: Boolean,
+    hasSchedule: Boolean,
+    hasTask: Boolean,
+    numberHeight: Dp,
+) {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+        if (hasSchedule || hasTask) {
+            val both = hasSchedule && hasTask
+            val highlightTop = numberHeight / 2 - 1.dp + if (both) 0.dp else 4.dp
+            Column(
+                Modifier.offset(y = highlightTop),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                if (hasSchedule) CalendarHighlight(ScheduleHighlight, width = 26.dp)
+                if (hasTask) CalendarHighlight(TaskHighlight, width = 26.dp)
+            }
+        }
+        if (selected || today) {
+            val outlineColor = if (selected) Accent else synapseColor(Color(0xFF9DA8D9), Color(0xFF8D96BF))
+            Spacer(Modifier.size(38.dp).offset(y = (numberHeight - 34.dp) / 2)
+                .border(if (selected) 1.75.dp else 1.dp, outlineColor, CircleShape))
+        }
+        Box(Modifier.fillMaxWidth().height(numberHeight), contentAlignment = Alignment.Center) {
+            Text(day.toString(), color = Ink, fontSize = 14.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal)
+        }
+    }
+}
+
+@Composable
+private fun CalendarHighlight(color: Color, width: Dp) {
+    Spacer(Modifier.size(width = width, height = 7.dp).background(color, RoundedCornerShape(3.5.dp)))
 }
 
 internal fun calendarWeeks(month: YearMonth): List<List<LocalDate?>> {
@@ -297,7 +376,39 @@ internal fun calendarWeeks(month: YearMonth): List<List<LocalDate?>> {
 }
 
 @Composable
-private fun ScheduleCard(item: ScheduleEntry, onClick: () -> Unit) {
+internal fun AgendaCard(
+    item: AgendaItem,
+    showSchedulePlace: Boolean,
+    onOpenSchedule: (String) -> Unit,
+    onOpenTask: (String) -> Unit,
+) {
+    val time = item.time?.format(DiscoveryTimeLabel) ?: "시간 미정"
+    when (item) {
+        is AgendaItem.Schedule -> {
+            val place = item.entry.event.place.takeIf { showSchedulePlace && it.isNotBlank() }
+            ScheduleCard(item.entry.event.title, listOfNotNull(time, place).joinToString(" · "),
+                source = item.entry.displaySource) { onOpenSchedule(item.entry.id) }
+        }
+        is AgendaItem.Task -> ScheduleCard(
+            title = item.entry.title,
+            subtitle = time,
+            source = "AI 발견".takeIf { item.entry.source != null },
+            barColor = TaskMint,
+            completed = item.entry.completed,
+            onClick = { onOpenTask(item.entry.id) },
+        )
+    }
+}
+
+@Composable
+private fun ScheduleCard(
+    title: String,
+    subtitle: String,
+    source: String? = null,
+    barColor: Color = Accent,
+    completed: Boolean = false,
+    onClick: () -> Unit,
+) {
     val modifier = Modifier.clickable(role = Role.Button, onClick = onClick)
     Surface(modifier = modifier, color = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(16.dp), border = BorderStroke(1.dp, Outline)) {
         Row(
@@ -305,14 +416,17 @@ private fun ScheduleCard(item: ScheduleEntry, onClick: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Spacer(Modifier.width(4.dp).height(36.dp).background(Accent, CircleShape))
+            Spacer(Modifier.width(4.dp).height(36.dp).background(barColor, CircleShape))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(item.event.title, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                val subtitle = listOf(item.event.time.format(DiscoveryTimeLabel), item.event.place)
-                    .filter { it.isNotBlank() }.joinToString(" · ")
+                Text(
+                    title,
+                    color = if (completed) Muted else Ink,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                    textDecoration = if (completed) TextDecoration.LineThrough else TextDecoration.None,
+                )
                 Text(subtitle, color = Muted, fontSize = 12.sp)
             }
-            val source = item.displaySource
             if (source == "AI 발견") {
                 DiscoveryBadge(source, Modifier.widthIn(max = 116.dp))
             } else if (source != null) {

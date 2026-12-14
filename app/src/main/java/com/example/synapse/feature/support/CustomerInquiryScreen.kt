@@ -96,7 +96,7 @@ private fun InquiryForm(
 ) {
     val context = LocalContext.current
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        viewModel.setAttachment(uri?.toString())
+        uri?.let { viewModel.setAttachment(it.toString()) }
     }
 
     DiscoveryPage(

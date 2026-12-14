@@ -75,11 +75,22 @@ class CustomerInquiryFailureBackTest {
 
         goBack()
 
-        compose.onNodeWithText("작성 중인 내용을 저장하지 않고 나가시겠어요?").assertIsDisplayed()
+        compose.onNodeWithText("작성을 그만할까요?").assertIsDisplayed()
+        compose.onNodeWithText("작성 중인 내용은 저장되지 않아요.").assertIsDisplayed()
         compose.runOnIdle {
             assertEquals(draft, viewModel.state.draft)
             assertEquals(0, exits)
         }
+
+        compose.onNodeWithText("계속 작성하기").performClick()
+        compose.onNodeWithText("문의 유형").assertIsDisplayed()
+        compose.runOnIdle {
+            assertEquals(draft, viewModel.state.draft)
+            assertEquals(0, exits)
+        }
+        goBack()
+        compose.onNodeWithText("저장하지 않고 나가기").performClick()
+        compose.runOnIdle { assertEquals(1, exits) }
     }
 
     private fun pressSystemBack() {

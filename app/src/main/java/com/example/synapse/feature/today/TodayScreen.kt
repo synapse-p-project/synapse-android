@@ -3,6 +3,9 @@ package com.example.synapse.feature.today
 import com.example.synapse.feature.task.*
 import com.example.synapse.feature.schedule.AgendaCard
 import com.example.synapse.ui.theme.synapseColor
+import com.example.synapse.ui.theme.SuitFontFamily
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -23,7 +26,6 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -31,12 +33,28 @@ import androidx.compose.ui.unit.sp
 import com.example.synapse.ui.theme.SynapseTheme
 import com.example.synapse.ui.navigation.BottomBar
 import com.example.synapse.ui.navigation.MainTab
-import com.example.synapse.feature.discovery.DiscoverySource
+import com.example.synapse.feature.discovery.*
+import com.example.synapse.feature.schedule.ScheduleActionButton
+import com.example.synapse.feature.schedule.ScheduleHighlight
+import com.example.synapse.feature.schedule.TaskHighlight
+import androidx.compose.foundation.lazy.*
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.platform.LocalDensity
 import com.example.synapse.feature.schedule.SampleSchedules
 import com.example.synapse.feature.schedule.ScheduleEntry
 import com.example.synapse.ui.rememberDeviceDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
 
 private val Accent = Color(0xFF5B6BD6)
 private val Ink: Color
@@ -49,7 +67,7 @@ private val Outline: Color
     @Composable get() = synapseColor(Color(0xFFE6E9F6), Color(0xFF373C55))
 // Text remains real Compose text. The SVG outlines have no recoverable font metadata.
 private val ReferenceTextStyle = TextStyle(
-    fontFamily = FontFamily.SansSerif,
+    fontFamily = SuitFontFamily,
     letterSpacing = 0.sp,
     platformStyle = PlatformTextStyle(includeFontPadding = false)
 )
@@ -58,7 +76,11 @@ private val TodayDateLabel = DateTimeFormatter.ofPattern("M월 d일 EEEE", Local
 @Composable
 internal fun TodayScreen(
     bottomBar: @Composable () -> Unit = { BottomBar(MainTab.Today) {} },
-    discoveryCount: Int = 0,
+    discoveries: List<DiscoveryListEntry> = emptyList(),
+    focusDiscoveryId: String? = null,
+    onCardFocused: () -> Unit = {},
+    onDetail: (String) -> Unit = {},
+    onRegister: (DiscoveryItem) -> Unit = {},
     onOpenDiscovery: () -> Unit = {},
     entries: List<ScheduleEntry> = emptyList(),
     onOpenSchedule: (String) -> Unit = {},
@@ -77,7 +99,7 @@ internal fun TodayScreen(
                     Text(style = ReferenceTextStyle, text = "오늘", color = Ink, fontSize = 28.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold)
                     Text(style = ReferenceTextStyle, text = date.format(TodayDateLabel), color = Muted, fontSize = 12.sp, lineHeight = 20.sp)
                 }
-                DiscoveryCard(discoveryCount, onOpenDiscovery)
+                DiscoverySlider(discoveries, focusDiscoveryId, onCardFocused, onOpenDiscovery, onDetail, onRegister)
             }
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 SectionTitle("카테고리")
@@ -92,6 +114,7 @@ internal fun TodayScreen(
                 }
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HorizontalDivider(color = Outline)
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         SectionTitle("오늘의 흐름")
@@ -108,20 +131,14 @@ internal fun TodayScreen(
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (events.isEmpty()) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = MaterialTheme.colorScheme.surface,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, Outline),
+                        Column(
+                            Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = "오늘 등록된 일정과 할 일이 없어요.",
-                                modifier = Modifier.padding(16.dp),
-                                style = ReferenceTextStyle,
-                                color = Muted,
-                                fontSize = 13.sp,
-                                lineHeight = 20.sp,
-                            )
+                            LineIcon("calendar-check", Muted.copy(alpha = .75f), Modifier.size(30.dp))
+                            Text("오늘 등록된 일정과 할 일이 없어요.", style = ReferenceTextStyle,
+                                color = Muted, fontSize = 13.sp, lineHeight = 20.sp, textAlign = TextAlign.Center)
                         }
                     }
                     events.forEach { item ->
@@ -136,34 +153,211 @@ internal fun TodayScreen(
 @Composable
 private fun SectionTitle(label: String) { Text(style = ReferenceTextStyle, text = label, color = Ink, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.Bold) }
 
-// The first SVG frame is 280.8 x 607.68 at 72% scale (390 x 844 logical units).
-// Its AI card is 342 x 152, with 24-unit corners and 16-unit inner side padding.
+internal fun pendingDiscoveryCount(entries: List<DiscoveryListEntry>) =
+    entries.count { it.status == DiscoveryStatus.New }
+
 @Composable
-private fun DiscoveryCard(count: Int, onOpen: () -> Unit) {
-    Surface(color = Lavender, shape = RoundedCornerShape(24.dp), border = BorderStroke(1.dp, synapseColor(Color(0xFFDDE2F8), Color(0xFF373C55)))) {
-        Box(Modifier.fillMaxWidth()) {
-            Canvas(Modifier.matchParentSize()) {
-                // The two clipped decorative circles retain the SVG's radius and edge offsets.
-                drawCircle(Accent.copy(alpha = .07f), 84.dp.toPx(), Offset(size.width - 26.dp.toPx(), 8.dp.toPx()))
-                drawCircle(Accent.copy(alpha = .06f), 58.dp.toPx(), Offset(size.width + 12.dp.toPx(), 126.dp.toPx()))
-            }
-            Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                Row(Modifier.height(28.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(28.dp).background(MaterialTheme.colorScheme.surface, CircleShape), contentAlignment = Alignment.Center) {
-                        LineIcon("spark", Accent, Modifier.size(16.dp))
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Text(style = ReferenceTextStyle, text = "AI 발견", color = Accent, fontSize = 13.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Spacer(Modifier.height(4.dp))
-                Text(style = ReferenceTextStyle, text = if (count == 0) "새로 발견한 정보가 없어요" else "중요한 일정과 할 일을\n대화에서 정리했어요.", color = Ink, fontSize = 18.sp, lineHeight = 24.sp, fontWeight = FontWeight.Bold, minLines = 2)
-                Spacer(Modifier.height(12.dp))
-                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
-                    Button(onClick = onOpen, modifier = Modifier.fillMaxWidth().height(36.dp), shape = RoundedCornerShape(12.dp), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surface, contentColor = Accent), contentPadding = PaddingValues(0.dp)) {
-                        Text(style = ReferenceTextStyle, text = if (count == 0) "AI 발견 보기" else "발견한 정보 ${count}개 확인", fontSize = 14.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold)
-                    }
+private fun DiscoverySlider(
+    entries: List<DiscoveryListEntry>,
+    focusId: String?,
+    onFocused: () -> Unit,
+    onOpen: () -> Unit,
+    onDetail: (String) -> Unit,
+    onRegister: (DiscoveryItem) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            val pending = pendingDiscoveryCount(entries)
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("AI 발견", style = ReferenceTextStyle, color = Ink, fontSize = 20.sp,
+                    lineHeight = 26.sp, fontWeight = FontWeight.Bold)
+                if (pending > 0) {
+                    Text(pending.toString(), Modifier.background(Lavender, CircleShape)
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
+                        .semantics { contentDescription = "미등록 발견 정보 " + pending + "개" },
+                        style = ReferenceTextStyle, color = DiscoveryAccent, fontWeight = FontWeight.SemiBold,
+                        fontSize = 12.sp, lineHeight = 16.sp)
                 }
             }
+            TextButton(onClick = onOpen) {
+                Text("전체 보기")
+                Spacer(Modifier.width(4.dp))
+                LineIcon("chevron", MaterialTheme.colorScheme.primary, Modifier.size(12.dp))
+            }
+        }
+        if (entries.isEmpty()) {
+            Text("새로 발견한 정보가 없어요", color = Muted, fontSize = 14.sp)
+            return@Column
+        }
+        val state = rememberLazyListState()
+        LaunchedEffect(focusId) {
+            if (focusId == null) return@LaunchedEffect
+            val index = entries.indexOfFirst { it.item.id == focusId }
+            if (index >= 0) state.scrollToItem(index)
+            onFocused()
+        }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val density = LocalDensity.current
+            val widths = with(density) {
+                discoveryWidths(entries.size, constraints.maxWidth, 10.dp.roundToPx(), 128.dp.roundToPx())
+            }
+            val sizes = rememberCardSizes(entries, widths.first)
+            LazyRow(state = state, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                itemsIndexed(entries, key = { _, entry -> entry.item.id }) { index, entry ->
+                    val width = with(density) { (if (index == 1) widths.second else widths.first).toDp() }
+                    DiscoveryCard(entry, Modifier.width(width), sizes, onDetail, onRegister)
+                }
+            }
+        }
+        if (entries.size > 2) DiscoveryIndicator(state, Modifier.align(Alignment.CenterHorizontally))
+    }
+}
+
+internal data class DiscoveryPosition(val count: Int, val selected: Int)
+
+internal fun discoveryPosition(
+    itemCount: Int, itemWidth: Int, gap: Int, viewport: Int, firstIndex: Int, firstOffset: Int,
+): DiscoveryPosition? {
+    if (itemCount <= 2 || itemWidth <= 0 || viewport <= 0) return null
+    // The final card often travels less than a full stride. Include that partial step.
+    val stride = itemWidth.toLong() + gap
+    val range = stride * itemCount - gap - viewport
+    if (range <= 0) return null
+    val steps = ((range + stride - 1) / stride).coerceAtMost(4).toInt()
+    val offset = (firstIndex * stride - firstOffset).coerceIn(0L, range)
+    return DiscoveryPosition(steps + 1, (offset.toDouble() / range * steps).roundToInt())
+}
+
+@Composable
+private fun DiscoveryIndicator(state: LazyListState, modifier: Modifier) {
+    val position by remember(state) {
+        derivedStateOf {
+            val layout = state.layoutInfo
+            val first = layout.visibleItemsInfo.firstOrNull() ?: return@derivedStateOf null
+            discoveryPosition(layout.totalItemsCount, first.size, layout.mainAxisItemSpacing,
+                layout.viewportSize.width, first.index, first.offset)
+        }
+    }
+    val visible = position ?: return
+    Row(modifier.height(5.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        repeat(visible.count) { index ->
+            val emphasis by animateFloatAsState(
+                targetValue = if (index == visible.selected) 1f else 0f,
+                animationSpec = tween(160), label = "발견 카드 위치",
+            )
+            Spacer(Modifier.width(5.dp + 12.dp * emphasis).fillMaxHeight()
+                .background(lerp(Lavender, MaterialTheme.colorScheme.primary, emphasis), CircleShape))
+        }
+    }
+}
+
+private val CardDate = DateTimeFormatter.ofPattern("M월 d일 (E)", Locale.KOREAN)
+
+// Split the remaining pixel between the two cards instead of rounding both up.
+internal fun discoveryWidths(count: Int, available: Int, gap: Int, minimum: Int): Pair<Int, Int> {
+    if (count == 0) return 0 to 0
+    if (count == 2) {
+        val space = (available - gap).coerceAtLeast(0)
+        return space / 2 to space - space / 2
+    }
+    val width = ((available - 2 * gap) / 2.16f).roundToInt().coerceAtLeast(minimum)
+    return width to width
+}
+
+private val DiscoveryAccent: Color
+    @Composable get() = synapseColor(Accent, Color(0xFFBFC8F6))
+private val CardPadding = 12.dp
+private val CardTitleStyle = ReferenceTextStyle.copy(
+    fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold,
+)
+private val CardInfoStyle = ReferenceTextStyle.copy(fontSize = 12.sp, lineHeight = 16.sp)
+private val CardDateStyle = CardInfoStyle.copy(fontSize = 13.sp, lineHeight = 17.sp)
+
+private val DiscoveryItem.cardDate get() = details.date?.format(CardDate) ?: "날짜 확인 필요"
+private val DiscoveryItem.cardTime get() = details.time?.format(DiscoveryTimeLabel)
+    ?: if (type == DiscoveryType.Task) "시간 미정" else "시간 확인 필요"
+private val DiscoveryItem.cardSource get() =
+    if (source == DiscoverySource.TestMessage) "테스트 메시지" else source.label
+
+private val DiscoveryListEntry.actionLabel get() = when {
+    taskInTrash -> "할 일 휴지통"
+    scheduleInTrash -> "일정 휴지통"
+    status == DiscoveryStatus.Registered -> "등록 완료"
+    else -> "등록하기"
+}
+
+private data class CardSizes(val body: Dp, val buttonLines: Int)
+
+@Composable
+private fun rememberCardSizes(entries: List<DiscoveryListEntry>, width: Int): CardSizes {
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    val buttonStyle = MaterialTheme.typography.labelLarge.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+    return remember(entries, width, measurer, density, buttonStyle) {
+        with(density) {
+            val inner = width - 2 * CardPadding.roundToPx()
+            val sourceBounds = Constraints(maxWidth = (inner - 13.dp.roundToPx() - 4.dp.roundToPx()).coerceAtLeast(1))
+            val bounds = Constraints(maxWidth = inner.coerceAtLeast(1))
+            // Match the tallest content at the current font scale, without reserving a second title line.
+            val body = entries.maxOf { entry ->
+                val title = measurer.measure(entry.item.details.title, CardTitleStyle, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, constraints = bounds)
+                val date = measurer.measure(entry.item.cardDate, CardDateStyle, constraints = bounds)
+                val time = measurer.measure(entry.item.cardTime, CardInfoStyle, constraints = bounds)
+                val source = measurer.measure(entry.item.cardSource, CardInfoStyle, constraints = sourceBounds)
+                title.size.height + date.size.height + time.size.height + maxOf(source.size.height, 13.dp.roundToPx())
+            }
+            val lines = entries.distinctBy { it.actionLabel }.maxOf { entry ->
+                val icon = if (entry.taskInTrash || entry.scheduleInTrash) 0 else 14.dp.roundToPx() + 4.dp.roundToPx()
+                val labelWidth = (inner - 2 * 2.dp.roundToPx() - icon).coerceAtLeast(1)
+                measurer.measure(entry.actionLabel, buttonStyle, constraints = Constraints(maxWidth = labelWidth)).lineCount
+            }
+            CardSizes((body + 4 * 4.dp.roundToPx()).toDp(), lines)
+        }
+    }
+}
+
+@Composable
+private fun DiscoveryCard(entry: DiscoveryListEntry, modifier: Modifier, sizes: CardSizes,
+    onDetail: (String) -> Unit, onRegister: (DiscoveryItem) -> Unit) {
+    val item = entry.item
+    val task = item.type == DiscoveryType.Task
+    val highlight = if (task) TaskHighlight else ScheduleHighlight
+    val tint = if (task) synapseColor(TaskMint, Color(0xFF8FDBC4)) else Accent
+    val trash = entry.taskInTrash || entry.scheduleInTrash
+    val registered = entry.status == DiscoveryStatus.Registered
+    Surface(onClick = { onDetail(item.id) }, modifier = modifier,
+        shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(CardPadding)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                LineIcon(if (task) "checklist" else "calendar", tint, Modifier.size(15.dp))
+                Spacer(Modifier.width(5.dp))
+                Text(item.type.label, Modifier.drawBehind {
+                    drawRoundRect(highlight, Offset(0f, size.height - 4.dp.toPx()),
+                        Size(size.width, 5.dp.toPx()), CornerRadius(3.dp.toPx()))
+                }, style = ReferenceTextStyle, fontSize = 13.sp, lineHeight = 15.sp,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, color = Ink)
+                Spacer(Modifier.weight(1f))
+                LineIcon("arrow-up-right", Muted, Modifier.size(15.dp))
+            }
+            Column(Modifier.padding(top = 8.dp, bottom = 12.dp).heightIn(min = sizes.body),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(item.details.title, Modifier.padding(bottom = 4.dp), style = CardTitleStyle, color = Ink,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(item.cardDate, style = CardDateStyle, color = Muted)
+                Text(item.cardTime, style = CardInfoStyle, color = Muted.copy(alpha = .88f))
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    LineIcon("message", Muted, Modifier.size(13.dp))
+                    Text(item.cardSource, style = CardInfoStyle, color = Muted)
+                }
+            }
+            ScheduleActionButton(
+                label = entry.actionLabel, compactLines = sizes.buttonLines,
+                onClick = { onRegister(item) }, enabled = !registered && !trash,
+                compact = true, done = registered && !trash,
+                container = Lavender, foreground = DiscoveryAccent,
+            )
         }
     }
 }
@@ -180,7 +374,39 @@ private fun Category(label: String, icon: String, tint: Color, background: Color
 
 // Original icon paths from the first SVG frame; text and cards remain Compose components.
 private data class IconOutline(val x: Float, val y: Float, val viewport: Float, val paths: List<Pair<String, Float>>)
+private fun lineOutline(path: String) = IconOutline(0f, 0f, 24f, listOf(path to 1.8f))
+
 private val iconOutlines = mapOf(
+    "heart" to lineOutline(
+        "M12 21L4 13C-1 8 4 1 9 4Q11 5 12 7Q13 5 15 4C20 1 25 8 20 13Z",
+    ),
+    "shopping-bag" to lineOutline(
+        "M5 7H19L21 19Q21 21 19 21H5Q3 21 3 19ZM9 10V6A3 3 0 0 1 15 6V10",
+    ),
+    "airplane" to lineOutline(
+        "M9 15L3 12L5 10L12 11L18 5Q20 3 21 4Q22 5 20 7L14 13L15 20L13 22L10 16L6 19L4 18Z",
+    ),
+    "arrow-up-right" to lineOutline("M5 19L19 5M6 5H19V18"),
+    "plus" to lineOutline("M4 12H20M12 4V20"),
+    "document-edit" to lineOutline(
+        "M10 21H5Q3 21 3 19V5Q3 3 5 3H13L18 8V10M13 3V8H18M7 11H12M7 15H9" +
+            "M13 18L20 11L23 14L16 21L12 22ZM18 13L21 16",
+    ),
+    "person" to lineOutline(
+        "M16 7A4 4 0 1 1 8 7A4 4 0 1 1 16 7ZM4 21V19C4 12 20 12 20 19V21",
+    ),
+    "school" to lineOutline(
+        "M2 9L12 4L22 9L12 14ZM6 11V17Q12 22 18 17V11M22 9V16",
+    ),
+    "briefcase" to lineOutline(
+        "M4 7H20Q22 7 22 9V18Q22 20 20 20H4Q2 20 2 18V9Q2 7 4 7ZM8 7V5Q8 3 10 3H14Q16 3 16 5V7M2 12Q12 16 22 12M12 13V15",
+    ),
+    "people" to lineOutline(
+        "M12.5 7.5A3.5 3.5 0 1 1 5.5 7.5A3.5 3.5 0 1 1 12.5 7.5ZM2 20V18C2 12 16 12 16 18V20M16 4.2C20 5 20 10 16 11M18 14C21 14.5 22 16 22 18V20",
+    ),
+    "more-horizontal" to lineOutline(
+        "M6 12A1 1 0 1 1 4 12A1 1 0 1 1 6 12ZM13 12A1 1 0 1 1 11 12A1 1 0 1 1 13 12ZM20 12A1 1 0 1 1 18 12A1 1 0 1 1 20 12Z",
+    ),
     "bell" to IconOutline(0f, 0f, 24f, listOf(
         "M5 17H19L17 14V10A5 5 0 0 0 7 10V14ZM10 20C10.5 21.4 13.5 21.4 14 20" to 1.8f,
     )),
@@ -254,4 +480,4 @@ internal fun LineIcon(kind: String, tint: Color, modifier: Modifier) {
 
 @Preview(name = "Pixel 7 · 오늘", showBackground = true, widthDp = 412, heightDp = 915)
 @Composable
-private fun TodayPreview() { SynapseTheme(darkTheme = false) { TodayScreen(discoveryCount = 1, entries = SampleSchedules) } }
+private fun TodayPreview() { SynapseTheme(darkTheme = false) { TodayScreen(entries = SampleSchedules) } }

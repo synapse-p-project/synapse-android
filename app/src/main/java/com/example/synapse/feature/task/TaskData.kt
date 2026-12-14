@@ -1,5 +1,6 @@
 package com.example.synapse.feature.task
 
+import com.example.synapse.feature.category.*
 import com.example.synapse.feature.discovery.DiscoverySource
 import com.example.synapse.feature.schedule.ScheduleEntry
 import java.time.Instant
@@ -32,6 +33,7 @@ internal data class TaskInput(
     val time: LocalTime? = null,
     val reminder: TaskReminder = TaskReminder.None,
     val memo: String = "",
+    val categoryId: String = Other,
 ) {
     val valid get() = title.isNotBlank() && date != null && reminder.supports(time)
 }
@@ -51,10 +53,11 @@ internal data class TaskEntry(
     val deletedAt: Instant? = null,
     val reminderDelivered: Boolean = false,
     val reminderRevision: String = "",
+    val categoryId: String = Other,
 ) {
     val completed get() = completedAt != null
     val deleted get() = deletedAt != null
-    val input get() = TaskInput(title, date, time, reminder, memo)
+    val input get() = TaskInput(title, date, time, reminder, memo, categoryId)
     val sourceLabel get() = source?.label ?: "직접 등록"
     fun overdue(today: LocalDate, now: LocalTime) =
         !completed && (date < today || date == today && time?.isBefore(now) == true)
@@ -112,6 +115,10 @@ internal fun agendaDayMarkers(items: List<AgendaItem>, month: YearMonth): Agenda
     return AgendaDayMarkers(scheduleDays, taskDays)
 }
 
-internal fun agenda(schedules: List<ScheduleEntry>, tasks: List<TaskEntry>): List<AgendaItem> =
-    (schedules.map(AgendaItem::Schedule) + tasks.filterNot { it.deleted }.map(AgendaItem::Task))
+internal fun tasksInCategory(tasks: List<TaskEntry>, category: String?) =
+    if (category == null) tasks else tasks.filter { it.categoryId == category }
+
+internal fun agenda(schedules: List<ScheduleEntry>, tasks: List<TaskEntry>, category: String? = null): List<AgendaItem> =
+    (schedules.filter { category == null || it.event.categoryId == category }.map(AgendaItem::Schedule) +
+        tasksInCategory(tasks, category).filterNot { it.deleted }.map(AgendaItem::Task))
         .sortedWith(compareBy<AgendaItem> { it.date }.thenBy { it.time == null }.thenBy { it.time }.thenBy { it.key })

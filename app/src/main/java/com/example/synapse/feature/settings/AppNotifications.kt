@@ -64,6 +64,8 @@ internal fun Intent.notificationTarget(): NotificationTarget? {
     val destination = NotificationDestination.entries.firstOrNull { it.action == action } ?: return null
     val id = getStringExtra(destination.idExtra)?.takeIf { it.isNotBlank() } ?: return null
     val accountId = getStringExtra(NotificationAccount) ?: return null
+    if (accountId.isBlank() || data != Uri.Builder().scheme("synapse").authority(destination.authority)
+            .appendPath(accountId).appendPath(id).build()) return null
     return NotificationTarget(destination, id, accountId)
 }
 
@@ -165,7 +167,7 @@ private fun postDiscoveryNotification(context: Context, item: DiscoveryItem, acc
             .setOnlyAlertOnce(true)
             .build()
         context.getSystemService(NotificationManager::class.java).notify("$accountId/${item.id}", 0, notification)
-    } catch (error: SecurityException) {
+    } catch (error: RuntimeException) {
         // Permission or notification access may change between checking and posting.
         Log.w("DiscoveryNotification", "Unable to post discovery notification", error)
     }
@@ -221,7 +223,7 @@ private fun postDiscoveryRegistrationNotification(
             .setOnlyAlertOnce(true)
             .build()
         context.getSystemService(NotificationManager::class.java).notify("$accountId/registered/$id", 0, notification)
-    } catch (error: SecurityException) {
+    } catch (error: RuntimeException) {
         Log.w("DiscoveryNotification", "Unable to post registration notification", error)
     }
 }

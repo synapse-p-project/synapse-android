@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,8 +30,12 @@ import com.example.synapse.feature.settings.SettingsTextStyle
 import com.example.synapse.ui.theme.synapseColor
 
 @Composable
-internal fun SmsNotificationSettingsScreen(onBack: () -> Unit) {
+internal fun SmsNotificationSettingsScreen(accountId: String, onBack: () -> Unit) {
     val context = LocalContext.current
+    val settings = remember(accountId) { com.example.synapse.feature.settings.SettingsPreferences(context, accountId) }
+    var consent by remember(accountId) { mutableStateOf(settings.smsConsent() > 0) }
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var granted by remember(context) { mutableStateOf(hasSmsNotificationAccess(context)) }
     var couldNotOpen by remember { mutableStateOf(false) }
@@ -68,6 +73,26 @@ internal fun SmsNotificationSettingsScreen(onBack: () -> Unit) {
                     }
                 }
                 SettingsDescription("허용한 뒤 기본 문자 앱의 새 알림에 표시된 제목과 본문만 기기에서 분석해요. 숨겨졌거나 비어 있는 본문은 건너뛰어요.")
+                SettingsDescription("이 계정에서 동의하면 수신 시각을 확인할 수 있는 새 문자 알림만 분석하고 발견 후보의 본문을 저장해요.")
+                SettingsAction(
+                    label = if (consent) "이 계정의 SMS 분석 중지" else "이 계정의 SMS 분석에 동의",
+                    onClick = {
+                        if (!saving) {
+                            saving = true
+                            scope.launch {
+                                val success = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                    com.example.synapse.feature.auth.withActiveAccount(context, accountId) {
+                                        settings.setSmsConsent(!consent)
+                                    } == true
+                                }
+                                if (!success) android.widget.Toast.makeText(context, "동의 설정을 저장하지 못했어요.", 1).show()
+                                consent = settings.smsConsent() > 0
+                                saving = false
+                            }
+                        }
+                    },
+                    primary = !consent,
+                )
                 if (!granted) {
                     SettingsDescription(stringResource(R.string.sms_notification_access_instruction, stringResource(R.string.app_name)))
                 }

@@ -1,10 +1,12 @@
 package com.example.synapse.feature.discovery
 
+import com.example.synapse.feature.category.*
 import com.example.synapse.ui.NoticeSnackbarHost
 import com.example.synapse.feature.task.TaskTypeBadge
 import com.example.synapse.ui.DiscoveryBadge
 import com.example.synapse.ui.navigation.ScreenHeader
 import com.example.synapse.ui.theme.synapseColor
+import com.example.synapse.ui.theme.SuitFontFamily
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -348,10 +350,11 @@ private fun ScheduleForm(
     val input = ScheduleFormInput(title, dateValue, minuteOfDay, place, memo)
     val date = input.date
     val time = input.time
-    val validatedEvent = input.toEvent()
+    var category by rememberSaveable { mutableStateOf(event?.categoryId ?: Other) }
+    val validatedEvent = input.toEvent()?.copy(categoryId = category)
     val focusManager = LocalFocusManager.current
     val requestExit = rememberDiscardableBack(
-        hasChanges = input != initial || reminder != (initialReminder ?: ReminderOption.None),
+        hasChanges = category != (event?.categoryId ?: Other) || input != initial || reminder != (initialReminder ?: ReminderOption.None),
         onBack = onBack,
     )
     BackHandler(onBack = requestExit)
@@ -376,6 +379,7 @@ private fun ScheduleForm(
     }) {
         header()
         EditField("일정 제목", title, { title = it }, validationMessage = "제목을 입력해 주세요.".takeIf { title.isBlank() })
+        CategoryField(category) { category = it }
         PickerField("날짜", date?.format(RegistrationDate) ?: "날짜를 선택해 주세요", "calendar",
             validationMessage = "날짜는 필수 항목이에요.".takeIf { dateValue == null }
                 ?: "유효한 날짜를 선택해 주세요.".takeIf { date == null }) {
@@ -567,6 +571,7 @@ internal fun ScheduleDetailScreen(
         RecordDeleteButton("일정 삭제") { confirmDelete = true }
     }) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Box(Modifier.align(Alignment.End)) { CategoryLabel(event.categoryId, detail = true) }
             if (source == "AI 발견") DiscoveryBadge("AI 발견으로 등록")
             Text(event.title, color = Ink, fontSize = 28.sp, fontWeight = FontWeight.Bold)
         }
@@ -652,15 +657,17 @@ internal fun EditField(
     singleLine: Boolean = true,
     minLines: Int = 1,
     validationMessage: String? = null,
+    readOnly: Boolean = false,
 ) {
     ScheduleField(label, icon = icon, validationMessage = validationMessage) {
         BasicTextField(
             value = value,
             onValueChange = onChange,
+            readOnly = readOnly,
             singleLine = singleLine,
             minLines = minLines,
             modifier = Modifier.weight(1f).semantics { contentDescription = label },
-            textStyle = TextStyle(color = Ink, fontSize = 14.sp, lineHeight = 20.sp),
+            textStyle = TextStyle(fontFamily = SuitFontFamily, color = Ink, fontSize = 14.sp, lineHeight = 20.sp),
             cursorBrush = SolidColor(Accent),
             decorationBox = { field ->
                 Box {
@@ -671,6 +678,19 @@ internal fun EditField(
                 }
             },
         )
+    }
+}
+
+internal val CategorySelectionBackground: Color
+    @Composable get() = Lavender
+
+@Composable
+internal fun CategoryPickerField(name: String, icon: String, onClick: () -> Unit) {
+    ScheduleField("카테고리", onClick = onClick) {
+        LineIcon(icon, MaterialTheme.colorScheme.primary, Modifier.size(18.dp))
+        Text(name, Modifier.weight(1f), color = Ink, fontSize = 14.sp, lineHeight = 20.sp,
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        LineIcon("chevron", Muted, Modifier.size(16.dp).rotate(90f))
     }
 }
 
@@ -718,7 +738,7 @@ private fun ScheduleField(
 }
 
 @Composable
-private fun FieldLabel(label: String) {
+internal fun FieldLabel(label: String) {
     Text(label, color = Muted, fontSize = 12.sp, fontWeight = FontWeight.Medium)
 }
 

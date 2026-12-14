@@ -23,6 +23,40 @@ class TaskDataTest {
             completedAt = completed, deletedAt = created.takeIf { deleted })
 
     @Test
+    fun progressSummaryTracksEmptyPartialCompleteAndUndo() {
+        val empty = taskProgress(emptyList(), date)
+        assertEquals(0, empty.percent)
+        assertEquals("오늘 등록된 할 일이 없어요.", empty.summaryText())
+        val pending = listOf(task("a"), task("b"), task("c"))
+        assertEquals("아직 3개의 할 일이 남았어요.", taskProgress(pending, date).summaryText())
+        val partial = taskProgress(pending.map { if (it.id == "a") it.copy(completedAt = created) else it }, date)
+        assertEquals(33, partial.percent)
+        assertEquals("아직 2개의 할 일이 남았어요.", partial.summaryText())
+        val done = pending.map { it.copy(completedAt = created) }
+        val full = taskProgress(done, date)
+        assertEquals(100, full.percent)
+        assertEquals("오늘의 할 일을 모두 완료했어요!", full.summaryText())
+        val undone = taskProgress(done.dropLast(1) + pending.last(), date)
+        assertEquals(66, undone.percent)
+        assertEquals("아직 1개의 할 일이 남았어요.", undone.summaryText())
+    }
+
+    @Test
+    fun categoryAndStatusListsLeaveTodayProgressIntact() {
+        val tasks = listOf(
+            task("late", date.minusDays(1)), task("today"),
+            task("school", completed = created).copy(categoryId = "school"),
+            task("deleted", deleted = true), task("tomorrow", date.plusDays(1)),
+        )
+        assertEquals(TaskProgress(2, 1), taskProgress(tasks, date))
+        val school = tasksInCategory(tasks, "school")
+        assertTrue(pendingTasks(school).isEmpty())
+        assertEquals(listOf("school"), completedTasks(school).map { it.id })
+        assertEquals(listOf("late", "today", "tomorrow"), pendingTasks(tasksInCategory(tasks, null)).map { it.id })
+        assertEquals(50, taskProgress(tasks, date).percent)
+    }
+
+    @Test
     fun progressUsesOnlyActiveTasksDueToday() {
         val first = task("first")
         val second = task("second", completed = created)

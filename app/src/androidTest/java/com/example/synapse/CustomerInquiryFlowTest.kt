@@ -125,7 +125,8 @@ class CustomerInquiryFlowTest {
         compose.runOnIdle { viewModel.returnToForm(); viewModel.updateTitle("미저장 초안") }
         InstrumentationRegistry.getInstrumentation().uiAutomation
             .performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK)
-        compose.onNodeWithText("작성 중인 내용을 저장하지 않고 나가시겠어요?").assertIsDisplayed()
+        compose.onNodeWithText("작성을 그만할까요?").assertIsDisplayed()
+        compose.onNodeWithText("작성 중인 내용은 저장되지 않아요.").assertIsDisplayed()
     }
 
     private fun capture(name: String) {

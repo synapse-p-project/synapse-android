@@ -23,6 +23,7 @@ import com.example.synapse.feature.settings.appNotificationStatus
 import com.example.synapse.feature.settings.brandedNotificationTitle
 import com.example.synapse.feature.settings.registerScheduleNotificationChannel
 import java.time.ZoneId
+import kotlinx.coroutines.launch
 
 private const val FireReminder = "com.example.synapse.FIRE_SCHEDULE_REMINDER"
 internal const val Revision = "revision"
@@ -43,6 +44,17 @@ internal enum class ReminderKind(private val segment: String) {
         Uri.Builder().scheme("synapse").authority(alarmAuthority).appendPath(accountId).appendPath(id).build()
 
     fun notificationTag(accountId: String, id: String) = "$accountId/$segment/$id"
+}
+
+// A successful notify call is only an API acknowledgement, never evidence of a user read.
+internal fun publishReminder(allowed: Boolean, alreadySent: Boolean, post: () -> Unit, record: () -> Boolean): Boolean {
+    if (!allowed || alreadySent) return false
+    try {
+        post()
+    } catch (_: RuntimeException) {
+        return false
+    }
+    return record()
 }
 
 internal fun reserveReminderAlarm(context: Context, intent: Intent, trigger: Long): ReminderReservation {
@@ -141,7 +153,7 @@ internal class ScheduleReminders(
 
     fun deliver(intent: Intent) {
         val path = intent.data?.pathSegments ?: return
-        if (path.size != 2 || path.first() != accountId) return
+        if (path.size != 2 || path.first() != accountId || intent.data != ReminderKind.Schedule.alarmUri(accountId, path.last())) return
         withActiveAccount(context, accountId) { deliverForActiveAccount(intent) }
     }
 
@@ -155,9 +167,8 @@ internal class ScheduleReminders(
         val trigger = reminder.option.trigger(entry.event, ZoneId.systemDefault())?.toEpochMilli() ?: return
         val now = System.currentTimeMillis()
         if (trigger != intent.getLongExtra(TriggerMillis, Long.MIN_VALUE) || trigger > now) return
-        if (!store.consumeReminder(id, reminder.revision)) return
         registerScheduleNotificationChannel(context)
-        if (appNotificationStatus(context, ScheduleChannelId) != AppNotificationStatus.Allowed) return
+        val allowed = appNotificationStatus(context, ScheduleChannelId) == AppNotificationStatus.Allowed
         val event = entry.event
         val body = listOfNotNull(
             event.title, event.date.toString(), event.time.format(DiscoveryTimeLabel), event.place.takeIf { it.isNotBlank() },
@@ -175,16 +186,29 @@ internal class ScheduleReminders(
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .build()
-        try {
-            notifications.notify(ReminderKind.Schedule.notificationTag(accountId, id), 0, notification)
-        } catch (error: SecurityException) {
-            Log.w("ScheduleReminders", "Unable to publish schedule reminder", error)
-        }
+        publishReminder(allowed, store.reminderDelivered(id, reminder.revision),
+            post = { notifications.notify(ReminderKind.Schedule.notificationTag(accountId, id), 0, notification) },
+            record = { store.consumeReminder(id, reminder.revision) })
     }
 }
 
 class ScheduleReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
+        val pending = goAsync()
+        val app = context.applicationContext
+        if (pending == null) return handle(app, intent)
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try {
+                handle(app, intent)
+            } catch (_: RuntimeException) {
+                Log.w("ScheduleReminders", "Unable to process reminder")
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+
+    private fun handle(context: Context, intent: Intent) {
         val accountId = activeAccountId(context) ?: return
         val reminders = ScheduleReminders(context, accountId)
         when (intent.action) {

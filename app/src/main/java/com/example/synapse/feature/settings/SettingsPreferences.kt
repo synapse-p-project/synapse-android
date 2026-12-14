@@ -1,5 +1,6 @@
 package com.example.synapse.feature.settings
 
+import com.example.synapse.feature.auth.persist
 import android.content.Context
 import android.content.SharedPreferences
 import com.example.synapse.feature.auth.accountStorageName
@@ -67,6 +68,12 @@ internal class SettingsPreferences(private val preferences: SharedPreferences) {
 
     fun saveScheduleRemindersEnabled(enabled: Boolean) {
         preferences.edit().putBoolean("schedule_reminders_enabled", enabled).apply()
+    }
+
+    fun smsConsent(): Long = preferences.getString("sms_collection_since", null)?.toLongOrNull() ?: 0L
+
+    fun setSmsConsent(enabled: Boolean): Boolean = synchronized(preferences) {
+        preferences.edit().putString("sms_collection_since", if (enabled) System.currentTimeMillis().toString() else null).persist(preferences)
     }
 
     fun smsDiscoveryNotificationsEnabled(): Boolean = preferences.getBoolean("sms_discovery_notifications", true)

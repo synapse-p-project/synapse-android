@@ -167,7 +167,7 @@ internal fun WithdrawScreen(model: AuthViewModel, onBack: () -> Unit) {
         Text("회원 탈퇴 안내", style = SettingsTextStyle, fontSize = 20.sp, fontWeight = FontWeight.Bold)
         if (usesDevelopmentAccounts) {
             SettingsDescription("현재 로컬 테스트 계정과 로그인 정보가 삭제돼요.")
-            SettingsDescription("일정 및 AI 발견 데이터는 기기에 보존돼요. 삭제한 계정의 데이터는 새 계정에서 열 수 없어요.")
+            SettingsDescription("이 계정의 일정, 할 일, 발견 정보와 문자 원문, 휴지통, 카테고리, 설정 및 알림도 삭제돼요. 일부 삭제에 실패하면 다시 탈퇴를 진행해 주세요.")
         } else {
             SettingsDescription("서버에 저장된 계정 정보(이메일, 이름, 비밀번호)가 삭제돼요.")
             SettingsDescription("이 기기에 저장된 이 계정의 일정·AI 발견·설정도 함께 삭제되며 되돌릴 수 없어요.")

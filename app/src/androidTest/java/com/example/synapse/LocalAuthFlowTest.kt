@@ -130,7 +130,7 @@ class LocalAuthFlowTest {
         assertEquals(setOf(discoveryA.id), DiscoveryStore(context, accountA).registeredEvents().keys)
         assertEquals(1, DiscoveryStore(context, accountA).hiddenDiscoveryIds().size)
         assertNotNull(pendingAlarm(accountA, reminder.id))
-        button("AI 발견 보기").performScrollTo().performClick()
+        button("전체 보기").performScrollTo().performClick()
         await("A 전용 발견")
         button("등록 완료").performClick()
         await("A 전용 발견")
@@ -185,13 +185,13 @@ class LocalAuthFlowTest {
     }
 
     private fun assertEmptyAccount() {
-        await("오늘 등록된 일정이 없어요.")
+        await("오늘 등록된 일정과 할 일이 없어요.")
         button("일정").performClick()
-        await("등록된 일정이 없어요.")
+        await("등록된 일정과 할 일이 없어요.")
         button("목록").performClick()
-        await("다가오는 일정이 없어요.")
+        await("표시할 일정과 할 일이 없어요.")
         button("오늘").performClick()
-        button("AI 발견 보기").performScrollTo().performClick()
+        button("전체 보기").performScrollTo().performClick()
         await("발견한 정보가 없어요")
         button("오늘").performClick()
     }

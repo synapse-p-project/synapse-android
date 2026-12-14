@@ -63,11 +63,23 @@ internal fun <T> withLocalActiveAccount(context: Context, accountId: String, act
         if (localActiveAccountId(context) == accountId) action() else null
     }
 
+// Auth is removed last. A failed purge leaves credentials available for an explicit retry.
+internal fun eraseAccountFiles(id: String, clear: (String) -> Boolean): Boolean {
+    if (runCatching { UUID.fromString(id).toString() }.getOrNull() != id) return false
+    return listOf("app_settings", "sms_discovery", "discovery").all { clear(accountStorageName(it, id)) }
+}
+
 internal class LocalAuthRepository(
     private val storage: LocalAuthStorage,
+    private val eraseData: (String) -> Boolean = { true },
     private val cleanUpSession: (String) -> Unit = {},
 ) : AuthRepository {
     constructor(context: Context) : this(PreferenceAuthStorage(context), { id ->
+        eraseAccountFiles(id) { file ->
+            val prefs = context.getSharedPreferences(file, Context.MODE_PRIVATE)
+            synchronized(prefs) { prefs.edit().clear().persist(prefs) }
+        }
+    }, { id ->
         try {
             ScheduleReminders(context, id).cancelAll()
         } finally {
@@ -176,6 +188,17 @@ internal class LocalAuthRepository(
         if (deleteAccount) {
             changes[emailKey(checkNotNull(user.email))] = null
             listOf("name", "email", "salt", "hash").forEach { changes["$id/$it"] = null }
+        }
+        if (deleteAccount) return@transact synchronized(sessionLock) {
+            if (currentUser()?.id != id) return@synchronized AuthResult.Failure(AuthError.Unavailable)
+            try {
+                cleanUpSession(id)
+                if (!eraseData(id)) return@synchronized AuthResult.Failure(AuthError.Unavailable)
+                storage.update(changes)
+                AuthResult.Success(Unit)
+            } catch (_: RuntimeException) {
+                AuthResult.Failure(AuthError.Unavailable)
+            }
         }
         updateSession(changes)
         try {

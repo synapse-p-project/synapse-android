@@ -1,5 +1,7 @@
 package com.example.synapse.feature.task
 
+import com.example.synapse.feature.auth.persist
+import com.example.synapse.feature.category.*
 import android.content.Context
 import android.content.SharedPreferences
 import com.example.synapse.feature.auth.accountStorageName
@@ -41,7 +43,8 @@ internal class TaskStore(
             if (!input.valid || discoveryId != null && entries().any { it.discoveryId == discoveryId }) return null
             val now = Instant.now()
             TaskEntry("task-${UUID.randomUUID()}", input.title.trim(), date, input.time, input.memo.trim(),
-                now, now, input.reminder, source, discoveryId, reminderRevision = newRevision())
+                now, now, input.reminder, source, discoveryId, reminderRevision = newRevision(),
+                categoryId = preferences.categoryId(input.categoryId))
                 .takeIf { save(it) }
         }
 
@@ -51,7 +54,7 @@ internal class TaskStore(
         return change(id) {
             if (it.deleted) return@change null
             val changedReminder = date != it.date || input.time != it.time || input.reminder != it.reminder
-            it.copy(title = input.title.trim(), date = date, time = input.time, memo = input.memo.trim(),
+            it.copy(categoryId = preferences.categoryId(input.categoryId), title = input.title.trim(), date = date, time = input.time, memo = input.memo.trim(),
                 reminder = input.reminder, reminderDelivered = !changedReminder && it.reminderDelivered,
                 reminderRevision = if (changedReminder) newRevision() else it.reminderRevision)
         }
@@ -77,14 +80,14 @@ internal class TaskStore(
 
     fun permanentlyDelete(id: String): Boolean = synchronized(preferences) {
         entries().any { it.id == id && it.deleted } &&
-            preferences.edit().remove(TaskPrefix + id).putStringSet(TaskIds, ids() - id).commit()
+            preferences.edit().remove(TaskPrefix + id).putStringSet(TaskIds, ids() - id).persist(preferences)
     }
 
     fun emptyTrash(include: (TaskEntry) -> Boolean): List<String> = synchronized(preferences) {
         val removedIds = entries().filter { it.deleted && include(it) }.map { it.id }
         val editor = preferences.edit().putStringSet(TaskIds, ids() - removedIds.toSet())
         removedIds.forEach { editor.remove(TaskPrefix + it) }
-        if (editor.commit()) removedIds else emptyList()
+        if (editor.persist(preferences)) removedIds else emptyList()
     }
 
     fun consume(id: String, revision: String): Boolean = change(id) {
@@ -103,13 +106,27 @@ internal class TaskStore(
     private fun save(item: TaskEntry): Boolean = preferences.edit()
         .putStringSet(TaskIds, ids() + item.id)
         .putString(TaskPrefix + item.id, encode(item))
-        .commit()
+        .persist(preferences)
+
+    // Rewrite only the category property, including deleted records and unknown legacy fields.
+    fun repairCategories(editor: SharedPreferences.Editor, removed: String? = null, valid: Set<String>? = null) {
+        for (id in ids()) {
+            val raw = preferences.getString(TaskPrefix + id, null) ?: continue
+            val fields = runCatching { Properties().apply { load(StringReader(raw)) } }.getOrNull() ?: continue
+            val old = fields.getProperty("category")
+            if (old == removed || (valid?.let { old !in it } ?: (old != preferences.categoryId(old)))) {
+                fields.setProperty("category", Other)
+                editor.putString(TaskPrefix + id, StringWriter().also { fields.store(it, null) }.toString())
+            }
+        }
+    }
 
     private fun encode(item: TaskEntry): String {
         val fields = Properties()
         fun put(key: String, value: Any?) {
             if (value != null) fields.setProperty(key, value.toString())
         }
+        put("category", item.categoryId)
         put("title", item.title)
         put("date", item.date)
         put("time", item.time)
@@ -130,6 +147,7 @@ internal class TaskStore(
         val fields = Properties().apply { load(StringReader(raw)) }
         TaskEntry(
             id = id,
+            categoryId = preferences.categoryId(fields.getProperty("category")),
             title = fields.getProperty("title"),
             date = LocalDate.parse(fields.getProperty("date")),
             time = fields.getProperty("time")?.let(LocalTime::parse),

@@ -178,13 +178,25 @@ internal fun rememberDiscardableBack(hasChanges: Boolean, onBack: () -> Unit): (
 
 @Composable
 internal fun ScheduleDiscardDialog(onKeepEditing: () -> Unit, onDiscard: () -> Unit) {
-    ScheduleDialog(
-        title = "작성 중인 내용을 저장하지 않고 나가시겠어요?",
-        onDismiss = onKeepEditing,
-        confirmLabel = "나가기",
-        onConfirm = onDiscard,
-        dismissLabel = "계속 작성",
-    ) {}
+    val colors = MaterialTheme.colorScheme
+    ScheduleDialogFrame(onKeepEditing) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(24.dp)) {
+            Box(Modifier.size(44.dp).background(Lavender, RoundedCornerShape(14.dp)),
+                contentAlignment = Alignment.Center) {
+                LineIcon("document-edit", colors.primary, Modifier.size(24.dp))
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("작성을 그만할까요?", color = colors.onSurface, fontSize = 20.sp,
+                lineHeight = 26.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(8.dp))
+            Text("작성 중인 내용은 저장되지 않아요.", color = Muted, fontSize = 14.sp,
+                lineHeight = 21.sp, fontWeight = FontWeight.Normal)
+            Spacer(Modifier.height(20.dp))
+            DialogAction("저장하지 않고 나가기", onDiscard, primary = true)
+            Spacer(Modifier.height(8.dp))
+            DialogAction("계속 작성하기", onKeepEditing)
+        }
+    }
 }
 
 @Composable
@@ -218,6 +230,21 @@ private fun ScheduleDialogSurface(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    ScheduleDialogFrame(onDismiss) {
+        Column(
+            Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(title, Modifier.fillMaxWidth(), color = colors.onSurface, fontSize = 20.sp,
+                fontWeight = FontWeight.Bold, textAlign = if (centerTitle) TextAlign.Center else TextAlign.Start)
+            content()
+        }
+    }
+}
+
+@Composable
+internal fun ScheduleDialogFrame(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val colors = MaterialTheme.colorScheme
     Dialog(onDismissRequest = onDismiss) {
         val window = (LocalView.current.parent as? DialogWindowProvider)?.window
         SideEffect { window?.setDimAmount(0.45f) }
@@ -227,14 +254,7 @@ private fun ScheduleDialogSurface(
             shape = RoundedCornerShape(24.dp),
             border = BorderStroke(1.dp, Outline),
         ) {
-            Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(title, Modifier.fillMaxWidth(), color = colors.onSurface, fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold, textAlign = if (centerTitle) TextAlign.Center else TextAlign.Start)
-                content()
-            }
+            content()
         }
     }
 }
@@ -248,14 +268,28 @@ internal fun RegistrationTypeDialog(onDismiss: () -> Unit, onSchedule: () -> Uni
             RegistrationChoice("할 일", "checklist", TaskMint,
                 synapseColor(Color(0xFFE3F4ED), Color(0xFF203C34)), Modifier.weight(1f), onTask)
         }
-        TextButton(
-            onClick = onDismiss,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.textButtonColors(containerColor = Neutral, contentColor = MaterialTheme.colorScheme.onSurface),
-        ) {
-            Text("취소", fontWeight = FontWeight.SemiBold)
-        }
+        DialogAction("취소", onDismiss, shape = RoundedCornerShape(14.dp))
+    }
+}
+
+@Composable
+internal fun DialogAction(
+    label: String,
+    onClick: () -> Unit,
+    primary: Boolean = false,
+    shape: RoundedCornerShape = RoundedCornerShape(12.dp),
+) {
+    val colors = MaterialTheme.colorScheme
+    TextButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shape = shape,
+        colors = ButtonDefaults.textButtonColors(
+            containerColor = if (primary) colors.primary else Neutral,
+            contentColor = if (primary) colors.onPrimary else colors.onSurface,
+        ),
+    ) {
+        Text(label, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
     }
 }
 
@@ -294,16 +328,38 @@ internal fun ScheduleActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier.fillMaxWidth(),
     enabled: Boolean = true,
+    compact: Boolean = false,
+    compactLines: Int = 1,
+    done: Boolean = false,
     container: Color = MaterialTheme.colorScheme.primary,
     foreground: Color = Color.White,
+    dialog: Boolean = false,
+    leadingIcon: String? = null,
 ) {
     Button(
         onClick = onClick,
         enabled = enabled,
-        modifier = modifier.heightIn(min = 52.dp),
-        shape = RoundedCornerShape(14.dp),
-        colors = ButtonDefaults.buttonColors(containerColor = container, contentColor = foreground),
+        modifier = modifier.heightIn(min = when {
+            compact -> 42.dp
+            dialog -> 48.dp
+            else -> 52.dp
+        }),
+        shape = RoundedCornerShape(if (compact || dialog) 12.dp else 14.dp),
+        contentPadding = if (compact) PaddingValues(2.dp) else ButtonDefaults.ContentPadding,
+        colors = if (compact && !enabled) ButtonDefaults.buttonColors(
+            disabledContainerColor = container, disabledContentColor = foreground,
+        ) else ButtonDefaults.buttonColors(containerColor = container, contentColor = foreground),
     ) {
-        Text(label, fontWeight = FontWeight.SemiBold)
+        if (leadingIcon != null) {
+            LineIcon(leadingIcon, foreground, Modifier.size(16.dp))
+            Spacer(Modifier.width(6.dp))
+        }
+        if (compact && (enabled || done)) {
+            LineIcon(if (done) "check" else "plus", foreground, Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+        }
+        if (compact) Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
+            minLines = compactLines, textAlign = TextAlign.Center)
+        else Text(label, fontWeight = FontWeight.SemiBold)
     }
 }

@@ -1,6 +1,14 @@
 package com.example.synapse.feature.discovery
 
 import com.example.synapse.feature.task.*
+import com.example.synapse.feature.category.Other
+import com.example.synapse.feature.category.categoryIcons
+import com.example.synapse.feature.today.DiscoveryPosition
+import com.example.synapse.feature.today.discoveryPosition
+import com.example.synapse.feature.category.categoryNameError
+import com.example.synapse.feature.today.discoveryWidths
+import com.example.synapse.feature.today.pendingDiscoveryCount
+import java.time.YearMonth
 import com.example.synapse.feature.settings.SettingsPreferences
 import java.time.ZoneOffset
 
@@ -981,6 +989,325 @@ class DiscoveryStoreTest {
         assertFalse(store.consume(task.id, pending.reminderRevision))
         assertTrue(store.consume(task.id, restored.reminderRevision))
         assertFalse(store.consume(task.id, restored.reminderRevision))
+    }
+
+    @Test
+    fun categoriesInitializeOnceAndStayAccountScoped() {
+        val prefs = fakePreferences(mutableMapOf())
+        val first = DiscoveryStore(prefs)
+        val defaults = first.categories.list()
+        assertEquals(listOf("개인", "학교", "업무", "약속", "기타"), defaults.map { it.name })
+        assertEquals(5, defaults.map { it.id }.distinct().size)
+        assertTrue(first.deleteCategory("school"))
+        assertTrue(first.categories.save(null, "  운동  ", "bell"))
+        val reopened = DiscoveryStore(prefs).categories.list()
+        assertEquals(listOf("개인", "업무", "약속", "기타", "운동"), reopened.map { it.name })
+        assertEquals(defaults, DiscoveryStore(fakePreferences(mutableMapOf())).categories.list())
+    }
+
+    @Test
+    fun categoryValidationAndProtectedFallback() {
+        val store = DiscoveryStore(fakePreferences(mutableMapOf()))
+        for (name in listOf("  ", " 학교 ", "전체", "미분류")) {
+            assertFalse(store.categories.save(null, name, "pin"))
+        }
+        assertFalse(store.categories.save("school", "개인", "pin"))
+        assertFalse(store.categories.save(Other, "수정", "home"))
+        assertFalse(store.deleteCategory(Other))
+        assertTrue(store.categories.save(Other, "기타", "bell"))
+        assertEquals("bell", store.categories.list().last().icon)
+    }
+
+    @Test
+    fun migrateMissingCategoriesWithoutChangingRemindersOrCompletion() {
+        val values = mutableMapOf<String, Any>()
+        val prefs = fakePreferences(values)
+        val old = DiscoveryStore(prefs)
+        val event = old.addManualSchedule(SampleDiscovery)
+        val task = old.tasks.add(TaskInput("완료", SampleDiscovery.date))!!
+        val completed = old.tasks.toggle(task.id)!!
+        values.keys.removeAll { it.startsWith("categories/") || it.endsWith("/category") }
+        val key = "task/" + task.id
+        values[key] = values.getValue(key).toString().lines().filterNot { it.startsWith("category=") }.joinToString("\n")
+        val migrated = DiscoveryStore(prefs)
+        assertEquals(event, migrated.schedules().single())
+        assertEquals(completed, migrated.tasks.entries().single())
+        assertEquals(Other, values["manual-schedules/" + event.id + "/category"])
+        assertTrue(values[key].toString().contains("category=other"))
+    }
+
+    @Test
+    fun unknownAndOmittedCategoryIdsResolveToOther() {
+        val store = DiscoveryStore(fakePreferences(mutableMapOf()))
+        store.addManualSchedule(SampleDiscovery.copy(categoryId = "missing"))
+        store.addManualSchedule(SampleDiscovery)
+        store.tasks.add(TaskInput("a", SampleDiscovery.date, categoryId = "missing"))
+        store.tasks.add(TaskInput("b", SampleDiscovery.date))
+        assertEquals(listOf(Other, Other), store.schedules().map { it.event.categoryId })
+        assertEquals(listOf(Other, Other), store.tasks.entries().map { it.categoryId })
+    }
+
+    @Test
+    fun sharedCustomCategorySurvivesRenameAndRestart() {
+        val prefs = fakePreferences(mutableMapOf())
+        val store = DiscoveryStore(prefs)
+        assertTrue(store.categories.save(null, "도서관", "pin"))
+        val id = store.categories.list().last().id
+        val event = store.addManualSchedule(SampleDiscovery)
+        val task = store.tasks.add(TaskInput("도서", SampleDiscovery.date))!!
+        assertTrue(store.updateSchedule(event.id, event.event.copy(categoryId = id)))
+        assertNotNull(store.tasks.update(task.id, task.input.copy(categoryId = id)))
+        assertTrue(store.categories.save(id, "독서", "home"))
+        val reopened = DiscoveryStore(prefs)
+        assertEquals(id, reopened.schedules().single().event.categoryId)
+        assertEquals(id, reopened.tasks.entries().single().categoryId)
+        assertEquals(event.reminder, reopened.schedules().single().reminder)
+        assertEquals(task.reminderRevision, reopened.tasks.entries().single().reminderRevision)
+        assertEquals(Triple(id, "독서", "home"), reopened.categories.list().last().let { Triple(it.id, it.name, it.icon) })
+    }
+
+    @Test
+    fun deleteCategoryMovesActiveAndTrashedItemsWithoutLosingLinks() {
+        val prefs = fakePreferences(mutableMapOf())
+        val store = DiscoveryStore(prefs)
+        val event = SampleDiscovery.copy(categoryId = "school")
+        val active = store.addManualSchedule(event)
+        store.register("saved", event)
+        assertTrue(store.deleteSchedule("saved"))
+        val input = TaskInput("독서", event.date, categoryId = "school")
+        store.tasks.add(input)
+        val linked = store.tasks.add(input, DiscoverySource.Sms, "sms-1")!!
+        store.tasks.toggle(linked.id)
+        val deleted = store.tasks.delete(linked.id)!!
+        val trash = store.trashEntries()
+        assertTrue(store.deleteCategory("school"))
+        val reopened = DiscoveryStore(prefs)
+        assertEquals(trash.map { it.copy(categoryId = Other) }, reopened.trashEntries())
+        assertEquals(active.copy(event = SampleDiscovery), reopened.schedules().single())
+        assertEquals(SampleDiscovery, reopened.registeredEvents()["saved"])
+        assertEquals(deleted.copy(categoryId = Other), reopened.tasks.entries().single { it.deleted })
+        assertTrue(reopened.restoreTrashEntry(TrashKey(TrashKind.Schedule, "saved")))
+        assertEquals(Other, reopened.tasks.restore(linked.id)!!.categoryId)
+        assertEquals(2, reopened.tasks.entries().count { !it.deleted && it.categoryId == Other })
+        assertEquals(2, reopened.schedules().count { it.event.categoryId == Other })
+    }
+
+    @Test
+    fun categoryAgendaSharesMarkersAndTaskStatusFilter() {
+        val store = DiscoveryStore(fakePreferences(mutableMapOf()))
+        val date = SampleDiscovery.date
+        store.addManualSchedule(SampleDiscovery.copy(categoryId = "school"))
+        store.addManualSchedule(SampleDiscovery.copy(date = date.plusDays(1)))
+        val input = TaskInput("공부", date, categoryId = "school")
+        store.tasks.add(input)
+        store.tasks.toggle(store.tasks.add(input)!!.id)
+        store.tasks.add(TaskInput("기타", date.plusDays(1)))
+        val tasks = store.tasks.entries()
+        val items = agenda(store.schedules(), tasks, "school")
+        val markers = agendaDayMarkers(items, YearMonth.from(date))
+        assertEquals(setOf(date.dayOfMonth), markers.taskDays)
+        assertEquals(markers.taskDays, markers.scheduleDays)
+        assertEquals(3, items.count { it.date == date })
+        assertEquals(5, agenda(store.schedules(), tasks).size)
+        assertTrue(agenda(store.schedules(), tasks, "work").isEmpty())
+        val filtered = tasksInCategory(tasks, "school")
+        assertEquals(1, pendingTasks(filtered).size)
+        assertEquals(1, completedTasks(filtered).size)
+        assertEquals(3, store.tasks.entries().size)
+    }
+
+    @Test
+    fun todaySliderPrioritizesNewCapsHistoryAndOmitsHiddenAndFixtures() {
+        assertTrue(todayDiscoveries(emptyList()).isEmpty())
+        val items = (1..10).map {
+            DiscoveryItem(it.toString(), SampleDiscovery, "message", SampleDiscovery.date.atTime(it, 0),
+                if (it == 10) DiscoverySource.DebugFixture else DiscoverySource.Sms)
+        }
+        val all = discoveryListEntries(items, setOf("9"), (2..8).map { it.toString() }.toSet())
+        assertEquals(listOf("1", "8", "7", "6", "5", "4"), todayDiscoveries(all).map { it.item.id })
+        assertEquals(listOf("1", "2", "8", "7", "6", "5"), todayDiscoveries(all, "2").map { it.item.id })
+        assertEquals(9, all.size)
+    }
+
+    @Test
+    fun todaySliderTracksRegistrationTrashAndDuplicateAttempts() {
+        val prefs = fakePreferences(mutableMapOf())
+        val store = DiscoveryStore(prefs)
+        val event = SampleDiscovery.copy(categoryId = "work")
+        val now = event.date.atTime(event.time)
+        assertTrue(store.addTestMessage("회의 안내", "회의", event, now))
+        val id = store.testMessages().single().id
+        fun cards(): List<DiscoveryListEntry> {
+            val reopened = DiscoveryStore(prefs)
+            val snapshot = reopened.scheduleSnapshot()
+            return todayDiscoveries(discoveryListEntries(reopened.testMessages(), reopened.hiddenDiscoveryIds(),
+                snapshot.registeredIds, trashedScheduleIds = snapshot.trashedIds, tasks = reopened.tasks.entries()))
+        }
+        assertEquals(DiscoveryStatus.New, cards().single().status)
+        store.register(id, event)
+        store.register(id, SampleDiscovery)
+        assertEquals(event, store.schedules().single().event)
+        assertEquals(DiscoveryStatus.Registered, cards().single().status)
+        store.deleteSchedule(id)
+        assertTrue(cards().single().scheduleInTrash)
+        store.deleteDiscovery(id)
+        assertTrue(cards().isEmpty())
+        assertTrue(store.addTestDraft("과제 안내", "과제", ExtractedSchedule("과제", event.date, null, ""),
+            now, DiscoveryType.Task))
+        val taskId = cards().single().item.id
+        val input = TaskInput("과제", event.date, categoryId = "school")
+        val task = store.addTaskFromDiscovery(taskId, input)!!
+        assertNull(store.addTaskFromDiscovery(taskId, input))
+        assertEquals(DiscoveryStatus.Registered, cards().single().status)
+        store.tasks.delete(task.id)
+        assertTrue(cards().single().taskInTrash)
+    }
+
+    @Test
+    fun discoveryWidthKeepsSingleCardAndSwipePreview() {
+        assertEquals(0 to 0, discoveryWidths(0, 344, 10, 128))
+        assertEquals(150 to 150, discoveryWidths(1, 344, 10, 128))
+        assertEquals(150 to 150, discoveryWidths(3, 344, 10, 128))
+        assertEquals(128 to 128, discoveryWidths(8, 270, 10, 128))
+    }
+
+    @Test
+    fun twoDiscoveryCardsFillEvenAndOddPixelWidths() {
+        for (width in listOf(248, 311, 342, 1001, 1080)) {
+            val gap = if (width > 500) 30 else 10
+            val (left, right) = discoveryWidths(2, width, gap, 128)
+            assertEquals(width, left + gap + right)
+            assertTrue(right - left in 0..1)
+        }
+    }
+
+    @Test
+    fun oldDefaultIconsResolveWithoutRewritingStoredAccounts() {
+        val values = mutableMapOf<String, Any>()
+        val prefs = fakePreferences(values)
+        val defaults = DiscoveryStore(prefs).categories.list()
+        assertEquals(listOf("person", "school", "briefcase", "people", "more-horizontal"), defaults.map { it.icon })
+        defaults.zip(listOf("home", "checklist", "calendar-check", "calendar", "pin")).forEach { (item, old) ->
+            values["categories/" + item.id + "/icon"] = old
+        }
+        val original = values.toMap()
+        assertEquals(defaults, DiscoveryStore(prefs).categories.list())
+        assertEquals(original, values)
+        assertTrue(DiscoveryStore(prefs).categories.save(null, "운동", "bell"))
+        for (item in defaults) {
+            val key = "categories/" + item.id + "/icon"
+            assertEquals(original[key], values[key])
+        }
+    }
+
+    @Test
+    fun customizedAndExplicitlyReselectedIconsRemainIntact() {
+        val prefs = fakePreferences(mutableMapOf())
+        val categories = DiscoveryStore(prefs).categories
+        assertTrue(categories.save("school", "대학교", "home"))
+        assertTrue(categories.save(null, "모임", "calendar"))
+        assertTrue(categories.save("work", "업무", "calendar-check"))
+        val saved = categories.list()
+        assertEquals("home", saved.single { it.id == "school" }.icon)
+        assertEquals("calendar-check", saved.single { it.id == "work" }.icon)
+        assertEquals("calendar", saved.last().icon)
+        assertEquals(saved, DiscoveryStore(prefs).categories.list())
+    }
+
+    @Test
+    fun pendingBadgeTracksDeletionRestorationAndRegistration() {
+        val store = DiscoveryStore(fakePreferences(mutableMapOf()))
+        fun count(): Int {
+            val snapshot = store.scheduleSnapshot()
+            return pendingDiscoveryCount(todayDiscoveries(discoveryListEntries(store.testMessages(),
+                store.hiddenDiscoveryIds(), snapshot.registeredIds, trashedScheduleIds = snapshot.trashedIds,
+                tasks = store.tasks.entries())))
+        }
+        assertEquals(0, count())
+        val event = SampleDiscovery
+        val now = event.date.atTime(event.time)
+        assertTrue(store.addTestMessage("일정 메시지", "일정", event, now))
+        val schedule = store.testMessages().single().id
+        assertTrue(store.addTestDraft("할 일 메시지", "과제", ExtractedSchedule("과제", event.date, null, ""),
+            now, DiscoveryType.Task))
+        val task = store.testMessages().single { it.type == DiscoveryType.Task }.id
+        assertEquals(2, count())
+        assertTrue(store.deleteDiscovery(schedule))
+        assertEquals(1, count())
+        assertTrue(store.restoreTrashEntry(TrashKey(TrashKind.Discovery, schedule)))
+        assertEquals(2, count())
+        assertNotNull(store.register(schedule, event))
+        assertEquals(1, count())
+        val linked = store.addTaskFromDiscovery(task, TaskInput("과제", event.date))!!
+        assertEquals(0, count())
+        assertTrue(store.deleteSchedule(schedule))
+        assertNotNull(store.tasks.delete(linked.id))
+        assertEquals(0, count())
+    }
+
+    @Test
+    fun categoryEditorAndStoreAgreeOnTrimmedNamesAndIconOnlyEdits() {
+        val store = DiscoveryStore(fakePreferences(mutableMapOf())).categories
+        val items = store.list()
+        assertNull(categoryNameError(items, "work", " 업무 "))
+        assertNull(categoryNameError(items, Other, "기타"))
+        assertNotNull(categoryNameError(items, Other, "새 이름"))
+        assertNotNull(categoryNameError(items, "work", " 학교 "))
+        for (name in listOf("", "  ", " 전체 ", "미분류", "업무")) {
+            assertNotNull(categoryNameError(items, null, name))
+            assertFalse(store.save(null, name, "home"))
+        }
+        assertTrue(store.save(null, "  Study  ", "home"))
+        val custom = store.list().last()
+        assertNotNull(categoryNameError(store.list(), null, " study "))
+        assertNull(categoryNameError(store.list(), custom.id, "Study"))
+        assertTrue(store.save(custom.id, "Study", "pin"))
+        assertEquals(custom.copy(icon = "pin"), store.list().last())
+    }
+
+    @Test
+    fun newIconsFollowExistingChoicesAndResolveForSchedulesAndTasksAfterRestart() {
+        val original = listOf("person", "school", "briefcase", "people", "more-horizontal",
+            "home", "checklist", "calendar-check", "calendar", "pin", "chat", "bell", "spark")
+        val added = listOf("heart", "shopping-bag", "airplane")
+        assertEquals(original + added, categoryIcons)
+        val prefs = fakePreferences(mutableMapOf())
+        val store = DiscoveryStore(prefs)
+        for (icon in added) {
+            assertTrue(store.categories.save(null, icon, icon))
+            val id = store.categories.list().last().id
+            store.addManualSchedule(SampleDiscovery.copy(categoryId = id))
+            assertNotNull(store.tasks.add(TaskInput(icon, SampleDiscovery.date, categoryId = id)))
+            assertTrue(store.categories.save("work", "업무", icon))
+            val reopened = DiscoveryStore(prefs)
+            val icons = reopened.categories.list().associate { it.id to it.icon }
+            assertEquals(icon, icons["work"])
+            assertEquals(icon, icons[reopened.schedules().single { it.event.categoryId == id }.event.categoryId])
+            assertEquals(icon, icons[reopened.tasks.entries().single { it.title == icon }.categoryId])
+        }
+    }
+
+    @Test
+    fun discoveryIndicatorHidesWhenEverythingFitsAndUpdatesWithCardCount() {
+        fun position(count: Int) = discoveryPosition(count, 150, 10, 344, 0, 0)
+        for (count in 0..2) assertNull(position(count))
+        assertNull(discoveryPosition(3, 150, 10, 470, 0, 0))
+        assertEquals(DiscoveryPosition(2, 0), position(3))
+        assertEquals(DiscoveryPosition(3, 0), position(4))
+        assertEquals(DiscoveryPosition(5, 0), position(12))
+        assertNull(position(2))
+    }
+
+    @Test
+    fun discoveryIndicatorFollowsActualTravelIncludingPartialLastStep() {
+        // Four cards span 630px. Only 286px can scroll in a 344px viewport.
+        assertEquals(DiscoveryPosition(3, 1), discoveryPosition(4, 150, 10, 344, 0, -143))
+        assertEquals(DiscoveryPosition(3, 2), discoveryPosition(4, 150, 10, 344, 1, -126))
+        assertEquals(DiscoveryPosition(2, 1), discoveryPosition(3, 150, 10, 344, 0, -126))
+        // Twelve cards span 1910px, so the midpoint is 783px and the end is 1566px.
+        assertEquals(DiscoveryPosition(5, 2), discoveryPosition(12, 150, 10, 344, 4, -143))
+        assertEquals(DiscoveryPosition(5, 4), discoveryPosition(12, 150, 10, 344, 9, -126))
+        assertEquals(DiscoveryPosition(2, 1), discoveryPosition(3, 150, 10, 344, 9, -126))
     }
 
     private fun fakePreferences(values: MutableMap<String, Any>): SharedPreferences {

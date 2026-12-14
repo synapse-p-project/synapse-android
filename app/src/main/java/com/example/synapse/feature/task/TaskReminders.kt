@@ -58,9 +58,11 @@ internal class TaskReminders(private val context: Context, private val accountId
 
     fun cancelAll() = store.entries().forEach { cancel(it.id) }
 
-    fun replace(task: TaskEntry): ReminderReservation {
+    fun replace(task: TaskEntry): ReminderReservation = try {
         cancel(task.id)
-        return reserve(task)
+        reserve(task)
+    } catch (_: RuntimeException) {
+        ReminderReservation.Failed
     }
 
     fun restore(cancelPast: Boolean = false) {
@@ -89,7 +91,7 @@ internal class TaskReminders(private val context: Context, private val accountId
 
     fun deliver(intent: Intent) {
         val path = intent.data?.pathSegments ?: return
-        if (path.size != 2 || path.first() != accountId || intent.data?.authority != ReminderKind.Task.alarmAuthority) return
+        if (path.size != 2 || path.first() != accountId || intent.data != ReminderKind.Task.alarmUri(accountId, path.last())) return
         withActiveAccount(context, accountId) {
             if (!settings.taskRemindersEnabled()) return@withActiveAccount
             val task = store.entries().firstOrNull { it.id == path.last() && !it.completed && !it.deleted }
@@ -100,9 +102,7 @@ internal class TaskReminders(private val context: Context, private val accountId
                 ?: return@withActiveAccount
             if (trigger != intent.getLongExtra(TriggerMillis, Long.MIN_VALUE) || trigger > System.currentTimeMillis()) return@withActiveAccount
             registerTaskNotificationChannel(context)
-            if (appNotificationStatus(context, TaskChannelId) != AppNotificationStatus.Allowed || !store.consume(task.id, revision)) {
-                return@withActiveAccount
-            }
+            val allowed = appNotificationStatus(context, TaskChannelId) == AppNotificationStatus.Allowed
             val target = PendingIntent.getActivity(context, 0,
                 NotificationDestination.Task.makeIntent(context, task.id, accountId), PendingIntent.FLAG_IMMUTABLE)
             val notification = NotificationCompat.Builder(context, TaskChannelId)
@@ -111,13 +111,12 @@ internal class TaskReminders(private val context: Context, private val accountId
                 .setContentText(task.title)
                 .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
                 .setContentIntent(target)
+                .setOnlyAlertOnce(true)
                 .setAutoCancel(true)
                 .build()
-            try {
-                notifications.notify(ReminderKind.Task.notificationTag(accountId, task.id), 0, notification)
-            } catch (error: SecurityException) {
-                Log.w("TaskReminders", "Unable to publish task reminder", error)
-            }
+            com.example.synapse.feature.schedule.publishReminder(allowed, task.reminderDelivered,
+                post = { notifications.notify(ReminderKind.Task.notificationTag(accountId, task.id), 0, notification) },
+                record = { store.consume(task.id, revision) })
         }
     }
 }

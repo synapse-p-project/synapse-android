@@ -1,5 +1,6 @@
 package com.example.synapse.feature.discovery
 
+import com.example.synapse.feature.category.CategoryLabel
 import com.example.synapse.feature.task.TaskTypeBadge
 import com.example.synapse.ui.DiscoveryBadge
 import com.example.synapse.ui.NoticeSnackbarHost
@@ -7,6 +8,7 @@ import com.example.synapse.ui.rememberDeviceDate
 import androidx.compose.foundation.lazy.rememberLazyListState
 import com.example.synapse.ui.navigation.ScreenHeader
 import com.example.synapse.ui.theme.synapseColor
+import com.example.synapse.ui.theme.SuitFontFamily
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -33,7 +35,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -55,7 +56,7 @@ private val Outline: Color
 private val Lavender: Color
     @Composable get() = synapseColor(Color(0xFFEEF0FF), Color(0xFF282D4B))
 private val DiscoveryTextStyle = TextStyle(
-    fontFamily = FontFamily.SansSerif,
+    fontFamily = SuitFontFamily,
     letterSpacing = 0.sp,
     platformStyle = PlatformTextStyle(includeFontPadding = false),
 )
@@ -92,9 +93,9 @@ internal fun AiDiscoveryListScreen(
     bottomBar: @Composable () -> Unit,
     onBack: () -> Unit,
     onOpen: (String) -> Unit,
-    onAnalyzeMessage: () -> Unit,
+    onAnalyzeMessage: (() -> Unit)?,
     trashEntries: List<TrashEntry>,
-    onRestore: (TrashKey) -> Boolean,
+    onRestore: suspend (TrashKey) -> Boolean,
     onPermanentlyDelete: (TrashKey) -> Unit,
     onEmptyTrash: () -> Unit,
 ) {
@@ -128,7 +129,7 @@ internal fun AiDiscoveryListScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Text(description, style = DiscoveryTextStyle, color = Muted, fontSize = 15.sp, lineHeight = 22.sp)
-                OutlinedButton(
+                if (onAnalyzeMessage != null) OutlinedButton(
                     onClick = onAnalyzeMessage,
                     border = BorderStroke(1.dp, Outline),
                     colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface, contentColor = Accent),
@@ -159,9 +160,10 @@ internal fun AiDiscoveryListScreen(
                     source = source,
                     modifier = Modifier.weight(1f),
                     onRestore = { key ->
-                        if (onRestore(key)) {
+                        scope.launch {
+                            val restored = onRestore(key)
                             snackbar.currentSnackbarData?.dismiss()
-                            scope.launch { snackbar.showSnackbar("복원했어요.") }
+                            snackbar.showSnackbar(if (restored) "복원했어요." else "복원하지 못했어요.")
                         }
                     },
                     onPermanentlyDelete = onPermanentlyDelete,
@@ -210,11 +212,16 @@ internal fun DiscoveryFilterChip(
     compact: Boolean,
     modifier: Modifier = Modifier,
     constrained: Boolean = false,
+    small: Boolean = false,
     onClick: () -> Unit,
 ) {
     val bringIntoView = remember { BringIntoViewRequester() }
+    // Restoring a category row must not scroll it back to a previously selected chip.
+    var wasSelected by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(active) {
-        if (active) {
+        val reveal = active && (!small || !wasSelected)
+        wasSelected = active
+        if (reveal) {
             withFrameNanos { }
             bringIntoView.bringIntoView()
         }
@@ -227,10 +234,10 @@ internal fun DiscoveryFilterChip(
         border = if (active) null else BorderStroke(1.dp, Outline),
     ) {
         Box(
-            Modifier.heightIn(min = 48.dp).padding(horizontal = if (constrained) 4.dp else if (compact) 12.dp else 16.dp, vertical = 10.dp),
+            Modifier.heightIn(min = if (small) 32.dp else 48.dp).padding(horizontal = if (constrained) 4.dp else if (compact) 12.dp else 16.dp, vertical = if (small) 5.dp else 10.dp),
             contentAlignment = Alignment.Center,
         ) {
-            Text(label, style = DiscoveryTextStyle, color = if (active) Color.White else Muted, fontSize = 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, maxLines = if (constrained) Int.MAX_VALUE else 1, textAlign = TextAlign.Center)
+            Text(label, style = DiscoveryTextStyle, color = if (active) Color.White else Muted, fontSize = if (small) 13.sp else 15.sp, lineHeight = 21.sp, fontWeight = FontWeight.SemiBold, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, maxLines = if (constrained) Int.MAX_VALUE else 1, textAlign = TextAlign.Center)
         }
     }
 }
@@ -475,8 +482,11 @@ internal fun TrashCard(item: TrashEntry, currentYear: Int, onRestore: () -> Unit
                     }
                 }
             }
-            Text(item.details.title, style = DiscoveryTextStyle, color = Ink, fontSize = 18.sp,
-                lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(item.details.title, Modifier.weight(1f), style = DiscoveryTextStyle, color = Ink, fontSize = 18.sp,
+                    lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
+                item.categoryId?.let { CategoryLabel(it) }
+            }
             val date = item.details.date?.format(EventDate) ?: "날짜 확인 필요"
             val time = item.details.time?.format(DiscoveryTimeLabel)
                 ?: if (item.key.kind == TrashKind.Task) "시간 미정" else "시간 확인 필요"

@@ -14,6 +14,28 @@
 .cxx
 local.properties
 
+# IDE and local caches
+.idea/
 .kotlin/
+.gradle/
 
+# Build outputs
+build/
+*.apk
+*.aab
+
+# Local configuration and secrets
+local.properties
+.env
+.env.*
+*.jks
+*.keystore
+keystore.properties
+secrets.properties
+*service-account*.json
+*firebase-adminsdk*.json
+
+# Development reference materials
 /artifacts/
+/design-reference/
+/PROJECT_ANALYSIS.md

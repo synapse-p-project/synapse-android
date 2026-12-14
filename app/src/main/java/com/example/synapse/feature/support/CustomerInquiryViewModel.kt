@@ -61,8 +61,10 @@ class CustomerInquiryViewModel(
             val result = runCatching {
                 repositoryForScenario(state.debugScenario).submit(request)
             }.getOrElse { error ->
-                InquirySubmissionResult.Failed(error.message ?: "문의 전송 중 오류가 발생했어요.")
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                InquirySubmissionResult.Failed("문의 전송 중 오류가 발생했어요.")
             }
+            if (pendingRequest !== request) return@launch
             state = when (result) {
                 is InquirySubmissionResult.Submitted -> state.copy(
                     draft = CustomerInquiryDraft(),
@@ -99,6 +101,7 @@ class CustomerInquiryViewModel(
     }
 
     private inline fun updateDraft(transform: CustomerInquiryDraft.() -> CustomerInquiryDraft) {
+        if (state.isSubmitting) return
         val updated = state.draft.transform()
         if (updated != state.draft) pendingRequest = null
         val clearedRequiredField = (state.draft.title.isNotBlank() && updated.title.isBlank()) ||

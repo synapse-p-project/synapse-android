@@ -1,5 +1,6 @@
 package com.example.synapse.feature.schedule
 
+import com.example.synapse.feature.category.*
 import com.example.synapse.ui.NoticeSnackbarHost
 import com.example.synapse.feature.task.AgendaItem
 import com.example.synapse.feature.task.TaskEntry
@@ -61,7 +62,35 @@ private val Outline: Color
 private val DateLabel = DateTimeFormatter.ofPattern("M월 d일 EEEE", Locale.KOREAN)
 
 @Composable
+internal fun ScheduleModeSwitch(
+    labels: List<String>,
+    selectedIndex: Int,
+    modifier: Modifier,
+    allowWrapping: Boolean = false,
+    onSelect: (Int) -> Unit,
+) {
+    val height = if (allowWrapping) Modifier.heightIn(min = 32.dp) else Modifier.height(32.dp)
+    Row(modifier.background(Lavender, CircleShape).padding(4.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        labels.forEachIndexed { index, label ->
+            val active = selectedIndex == index
+            Surface(
+                onClick = { onSelect(index) },
+                modifier = Modifier.weight(1f).then(height).semantics { selected = active },
+                color = if (active) Accent else Color.Transparent,
+                shape = CircleShape,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text(label, color = if (active) Color.White else Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun ScheduleScreen(
+    onCategories: () -> Unit,
     bottomBar: @Composable () -> Unit,
     entries: List<ScheduleEntry>,
     focusEpochDay: Long?,
@@ -88,7 +117,8 @@ internal fun ScheduleScreen(
     }
     val selectedDate = selectedEpochDay?.let(LocalDate::ofEpochDay) ?: today
     val month = YearMonth.from(selectedDate)
-    val agendaItems = remember(entries, tasks) { agenda(entries, tasks) }
+    var category by rememberCategoryFilter()
+    val agendaItems = remember(entries, tasks, category) { agenda(entries, tasks, category) }
     val markers = remember(agendaItems, month) { agendaDayMarkers(agendaItems, month) }
     val itemCard: @Composable (AgendaItem) -> Unit = { item ->
         AgendaCard(item, showSchedulePlace = true, onOpenSchedule = onOpenSchedule, onOpenTask = onOpenTask)
@@ -119,23 +149,12 @@ internal fun ScheduleScreen(
                 .padding(horizontal = 24.dp).padding(top = 24.dp, bottom = 32.dp),
             verticalArrangement = Arrangement.spacedBy(24.dp),
         ) {
-            Row(
-                Modifier.width(192.dp).background(Lavender, CircleShape).padding(4.dp),
-            ) {
-                listOf("캘린더", "목록").forEachIndexed { index, label ->
-                    val active = showList == (index == 1)
-                    Surface(
-                        onClick = { showList = index == 1 },
-                        modifier = Modifier.weight(1f).height(32.dp).semantics { selected = active },
-                        color = if (active) Accent else Color.Transparent,
-                        shape = CircleShape,
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(label, color = if (active) Color.White else Muted, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
-            }
+            ScheduleModeSwitch(
+                labels = listOf("캘린더", "목록"),
+                selectedIndex = if (showList) 1 else 0,
+                modifier = Modifier.width(192.dp),
+            ) { showList = it == 1 }
+            CategoryFilters(category, { category = it }, onCategories)
             if (showList) {
                 val upcoming = agendaItems.filter { item ->
                     item is AgendaItem.Task || java.time.LocalDateTime.of(item.date, item.time).isAfter(now)
@@ -320,9 +339,9 @@ internal fun MonthCalendar(
     }
 }
 
-private val ScheduleHighlight: Color
+internal val ScheduleHighlight: Color
     @Composable get() = synapseColor(Color(0xFFBFC8F6), Color(0xFF4D5785))
-private val TaskHighlight: Color
+internal val TaskHighlight: Color
     @Composable get() = synapseColor(Color(0xFFA8DFC9), Color(0xFF2C6455))
 
 @Composable
@@ -386,10 +405,11 @@ internal fun AgendaCard(
     when (item) {
         is AgendaItem.Schedule -> {
             val place = item.entry.event.place.takeIf { showSchedulePlace && it.isNotBlank() }
-            ScheduleCard(item.entry.event.title, listOfNotNull(time, place).joinToString(" · "),
+            ScheduleCard(item.entry.event.categoryId, item.entry.event.title, listOfNotNull(time, place).joinToString(" · "),
                 source = item.entry.displaySource) { onOpenSchedule(item.entry.id) }
         }
         is AgendaItem.Task -> ScheduleCard(
+            categoryId = item.entry.categoryId,
             title = item.entry.title,
             subtitle = time,
             source = "AI 발견".takeIf { item.entry.source != null },
@@ -402,6 +422,7 @@ internal fun AgendaCard(
 
 @Composable
 private fun ScheduleCard(
+    categoryId: String,
     title: String,
     subtitle: String,
     source: String? = null,
@@ -427,22 +448,25 @@ private fun ScheduleCard(
                 )
                 Text(subtitle, color = Muted, fontSize = 12.sp)
             }
-            if (source == "AI 발견") {
-                DiscoveryBadge(source, Modifier.widthIn(max = 116.dp))
-            } else if (source != null) {
-                val isSms = source == "SMS"
-                val badge = if (isSms) {
-                    Modifier.background(synapseColor(Color(0xFFE4F5F1), Color(0xFF193B36)), CircleShape)
-                } else {
-                    Modifier.background(Brush.linearGradient(listOf(Lavender, Accent)), CircleShape)
+            Column(horizontalAlignment = Alignment.End) {
+                CategoryLabel(categoryId)
+                if (source == "AI 발견") {
+                    DiscoveryBadge(source, Modifier.widthIn(max = 116.dp))
+                } else if (source != null) {
+                    val isSms = source == "SMS"
+                    val badge = if (isSms) {
+                        Modifier.background(synapseColor(Color(0xFFE4F5F1), Color(0xFF193B36)), CircleShape)
+                    } else {
+                        Modifier.background(Brush.linearGradient(listOf(Lavender, Accent)), CircleShape)
+                    }
+                    Text(
+                        source,
+                        badge.padding(horizontal = 10.dp, vertical = 3.dp),
+                        color = if (isSms) synapseColor(Color(0xFF2E9E8A), Color(0xFF63C8B6)) else Color.White,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
-                Text(
-                    source,
-                    badge.padding(horizontal = 10.dp, vertical = 3.dp),
-                    color = if (isSms) synapseColor(Color(0xFF2E9E8A), Color(0xFF63C8B6)) else Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
             }
         }
     }

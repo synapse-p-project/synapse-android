@@ -5,6 +5,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.lifecycle.ViewModel
@@ -39,7 +45,22 @@ internal fun AppAuthContent(
         key(model.publicNavigationKey) { PublicAuthNavigation(model) }
     } else {
         key(user.id) {
-            LaunchedEffect(exactAlarmAvailability) { ScheduleReminders(context, user.id).restore() }
+            val scope = rememberCoroutineScope()
+            DisposableEffect(activity, user.id) {
+                val observer = LifecycleEventObserver { _, event ->
+                    if (event == Lifecycle.Event.ON_RESUME) scope.launch(Dispatchers.IO) {
+                        withActiveAccount(context, user.id) {
+                            try {
+                                ScheduleReminders(context, user.id).restore()
+                            } catch (_: RuntimeException) {
+                                android.util.Log.w("Reminders", "Unable to reconcile reminders")
+                            }
+                        }
+                    }
+                }
+                activity.lifecycle.addObserver(observer)
+                onDispose { activity.lifecycle.removeObserver(observer) }
+            }
             CompositionLocalProvider(LocalViewModelStoreOwner provides model.accountOwner) {
                 SynapseNavigation(
                     theme,
@@ -54,3 +75,5 @@ internal fun AppAuthContent(
         }
     }
 }
+
+internal const val TestMessagesEnabled = true

@@ -1,5 +1,6 @@
 package com.example.synapse.ui.navigation
 
+import com.example.synapse.feature.category.*
 import com.example.synapse.feature.task.*
 import com.example.synapse.ui.NoticeVisuals
 import com.example.synapse.ui.NoticeSnackbarHost
@@ -32,7 +33,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
+import com.example.synapse.ui.theme.SuitFontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavBackStackEntry
@@ -40,6 +41,7 @@ import androidx.navigation.NavType
 import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import com.example.synapse.feature.auth.AuthUser
+import com.example.synapse.feature.auth.TestMessagesEnabled
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -50,7 +52,8 @@ import com.example.synapse.feature.discovery.DiscoveryType
 import com.example.synapse.feature.discovery.AiDiscoveryListScreen
 import com.example.synapse.feature.discovery.DiscoveryFilter
 import com.example.synapse.feature.discovery.DiscoverySource
-import com.example.synapse.feature.discovery.discoveriesForFilter
+import com.example.synapse.feature.discovery.todayDiscoveries
+import androidx.compose.runtime.CompositionLocalProvider
 import com.example.synapse.feature.discovery.DiscoveryRegistrationScreen
 import com.example.synapse.feature.discovery.DiscoveryStore
 import com.example.synapse.feature.discovery.ManualScheduleRegistrationScreen
@@ -88,6 +91,9 @@ import com.example.synapse.feature.today.TodayScreen
 import java.time.LocalDate
 import java.time.LocalDateTime
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import com.example.synapse.feature.auth.withActiveAccount
 
 internal enum class MainTab(val route: String, val label: String, val icon: String) {
     Today("today", "오늘", "home"),
@@ -145,7 +151,7 @@ internal fun SynapseNavigation(
     val context = LocalContext.current.applicationContext
     val discoveryStore = remember(context, account.id) { DiscoveryStore(context, account.id) }
     val reminders = remember(context, account.id) { ScheduleReminders(context, account.id) }
-    val isDebuggable = context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+    val isDebuggable = TestMessagesEnabled && context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
     var testMessages by remember(discoveryStore) { mutableStateOf(discoveryStore.testMessages()) }
     var smsMessages by remember(discoveryStore) { mutableStateOf(discoveryStore.smsMessages()) }
     DisposableEffect(discoveryStore) {
@@ -167,6 +173,46 @@ internal fun SynapseNavigation(
         scheduleSnackbar.currentSnackbarData?.dismiss()
         scope.launch { scheduleSnackbar.showSnackbar(NoticeVisuals(message, tone, SnackbarDuration.Short)) }
     }
+    fun writeFailure() {
+        android.widget.Toast.makeText(context, "변경을 저장하지 못했어요. 다시 확인해 주세요.", android.widget.Toast.LENGTH_LONG).show()
+    }
+
+    suspend fun <T> persistChange(action: () -> T): T? = withContext(Dispatchers.IO) {
+        withActiveAccount(context, account.id, action)
+    }
+
+    fun cancelNotice(tag: String) {
+        try {
+            context.getSystemService(android.app.NotificationManager::class.java).cancel(tag, 0)
+        } catch (_: RuntimeException) {
+            android.util.Log.w("Reminders", "Unable to cancel notice")
+        }
+    }
+
+    val pendingWrites = remember(account.id) { mutableSetOf<String>() }
+    fun <T : Any> submit(key: String, write: () -> T?, success: (T) -> Unit) {
+        if (!pendingWrites.add(key)) return
+        val entry = controller.currentBackStackEntry
+        scope.launch {
+            try {
+                val result = persistChange(write)
+                if (result == null || result == false) writeFailure()
+                else if (controller.currentBackStackEntry == entry) success(result)
+                else {
+                    hiddenDiscoveryIds = discoveryStore.hiddenDiscoveryIds()
+                    trashEntries = discoveryStore.trashEntries()
+                    persistChange { reminders.restore() }
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                writeFailure()
+            } finally {
+                pendingWrites.remove(key)
+            }
+        }
+    }
+
     fun reserveTask(task: TaskEntry, showPast: Boolean = false) {
         when (taskReminders.replace(task)) {
             ReminderReservation.Past -> if (showPast) showNotice("알림 시각이 지났어요.", NoticeTone.Warning)
@@ -176,7 +222,7 @@ internal fun SynapseNavigation(
         }
     }
     val toggleTask: (String) -> Unit = { id ->
-        taskStore.toggle(id)?.let { task ->
+        submit("task/$id", { taskStore.toggle(id) }) { task ->
             reserveTask(task)
             showNotice(if (task.completed) "완료했어요." else "완료를 취소했어요.")
         }
@@ -184,9 +230,7 @@ internal fun SynapseNavigation(
     val openTask: (String) -> Unit = { id ->
         controller.navigate("$TaskDetailRoute/${Uri.encode(id)}") { launchSingleTop = true }
     }
-    val restoreTask: (String) -> Boolean = { id ->
-        taskStore.restore(id)?.let { task -> reserveTask(task); true } ?: false
-    }
+
     var discoveryEdits by remember(discoveryStore) { mutableStateOf(discoveryStore.discoveryEdits()) }
     var discoveryDraftRevision by remember(discoveryStore) { mutableStateOf(0) }
     val discoveryEntries by remember(discoveryStore, isDebuggable) {
@@ -221,6 +265,8 @@ internal fun SynapseNavigation(
         if (notice != null) scope.launch { scheduleSnackbar.showSnackbar(notice) }
     }
     var addDay by rememberSaveable { mutableStateOf<Long?>(null) }
+    var registeredCardFocus by rememberSaveable(account.id) { mutableStateOf<String?>(null) }
+    var lastRegisteredId by rememberSaveable(account.id) { mutableStateOf<String?>(null) }
     var scheduleFocus by rememberSaveable { mutableStateOf<Long?>(null) }
     val entry by controller.currentBackStackEntryAsState()
     val openDiscovery: (String) -> Unit = { id ->
@@ -292,6 +338,9 @@ internal fun SynapseNavigation(
             },
         )
     }
+    var categories by remember(discoveryStore) { mutableStateOf(discoveryStore.categories.list()) }
+    val manageCategories = { controller.navigate("categories") { launchSingleTop = true } }
+    CompositionLocalProvider(LocalCategories provides categories) {
     NavHost(
         navController = controller,
         startDestination = MainTab.Today.route,
@@ -301,21 +350,31 @@ internal fun SynapseNavigation(
         popExitTransition = { ExitTransition.None },
     ) {
         accountDestinations(controller)
-        composable(MainTab.Today.route) {
-            val discoveryCount = discoveriesForFilter(discoveryEntries, DiscoveryFilter.New).size
+        composable("categories") {
+            CategoryManagement({ controller.popBackStack() }, { id, name, icon ->
+                (persistChange { discoveryStore.categories.save(id, name, icon) } == true).also { saved ->
+                    if (saved) categories = discoveryStore.categories.list()
+                }
+            }, { id ->
+                (persistChange { discoveryStore.deleteCategory(id) } == true).also { deleted ->
+                    if (deleted) categories = discoveryStore.categories.list()
+                }
+            })
+        }
+        composable(MainTab.Today.route) { today ->
             TodayScreen(
                 bottomBar = { Column { NoticeSnackbarHost(scheduleSnackbar); bottomBar() } },
                 tasks = tasks,
                 onOpenTask = openTask,
-                discoveryCount = discoveryCount,
-                onOpenDiscovery = {
-                    val route = if (discoveryCount == 0) {
-                        DiscoveryList
-                    } else {
-                        "$DiscoveryList?$DiscoveryFilterKey=${DiscoveryFilter.New.name}"
-                    }
-                    controller.navigate(route) {
-                        launchSingleTop = true
+                discoveries = todayDiscoveries(discoveryEntries, lastRegisteredId),
+                focusDiscoveryId = registeredCardFocus,
+                onCardFocused = { registeredCardFocus = null },
+                onOpenDiscovery = { controller.navigate(DiscoveryList) { launchSingleTop = true } },
+                onDetail = openDiscovery,
+                onRegister = { item ->
+                    if (controller.currentBackStackEntry == today) {
+                        val route = if (item.type == DiscoveryType.Task) DiscoveryTaskCreate else DiscoveryRegistration
+                        controller.navigate("$route/${Uri.encode(item.id)}") { launchSingleTop = true }
                     }
                 },
                 entries = scheduleSnapshot.entries,
@@ -329,6 +388,7 @@ internal fun SynapseNavigation(
         }
         composable(MainTab.Schedule.route) { scheduleTabEntry ->
             ScheduleScreen(
+                onCategories = manageCategories,
                 snackbarHostState = scheduleSnackbar,
                 tasks = tasks,
                 onOpenTask = openTask,
@@ -347,6 +407,7 @@ internal fun SynapseNavigation(
         }
         composable(MainTab.Tasks.route) { taskTab ->
             TaskListScreen(tasks, scheduleSnackbar, bottomBar,
+                onCategories = manageCategories,
                 onBack = { controller.backFrom(taskTab) },
                 onAdd = { controller.navigate("$TaskCreate/${LocalDate.now().toEpochDay()}") { launchSingleTop = true } },
                 onTrash = { controller.navigate(TaskTrashRoute) { launchSingleTop = true } },
@@ -355,8 +416,9 @@ internal fun SynapseNavigation(
         composable("$TaskCreate/{$ScheduleDate}", arguments = listOf(navArgument(ScheduleDate) { type = NavType.LongType })) { form ->
             val date = form.arguments?.getLong(ScheduleDate)?.let(LocalDate::ofEpochDay) ?: return@composable
             TaskForm(TaskInput("", date), editing = false, onBack = { controller.popBackStack() }) { input ->
-                val saved = if (controller.currentBackStackEntry == form) taskStore.add(input) else null
+                val saved = if (controller.currentBackStackEntry == form) persistChange { taskStore.add(input) } else null
                 saved?.let {
+                    if (controller.currentBackStackEntry != form) return@TaskForm true
                     if (controller.previousBackStackEntry?.destination?.route == MainTab.Schedule.route) {
                         scheduleFocus = it.date.toEpochDay()
                     }
@@ -372,8 +434,9 @@ internal fun SynapseNavigation(
             TaskDetail(task, scheduleSnackbar, { controller.popBackStack() }, { toggleTask(task.id) },
                 onEdit = { controller.navigate("$TaskEdit/${Uri.encode(task.id)}") { launchSingleTop = true } },
                 onDelete = {
-                    if (controller.currentBackStackEntry == detail && taskStore.delete(task.id) != null) {
-                        taskReminders.cancel(task.id)
+                    submit("task/${task.id}", {
+                        taskStore.delete(task.id)?.also { taskReminders.cancel(task.id) }
+                    }) {
                         controller.popBackStack()
                     }
                 })
@@ -382,19 +445,20 @@ internal fun SynapseNavigation(
             val task = tasks.firstOrNull { it.id == form.arguments?.getString(DiscoveryId) && !it.deleted }
                 ?: return@composable SkipUnavailableDestination(controller, form)
             TaskForm(task.input, editing = true, onBack = { controller.popBackStack() }) { input ->
-                val saved = if (controller.currentBackStackEntry == form) taskStore.update(task.id, input) else null
-                saved?.let { reserveTask(it, showPast = true); controller.popBackStack() }
+                val saved = if (controller.currentBackStackEntry == form) persistChange { taskStore.update(task.id, input) } else null
+                saved?.let { reserveTask(it, showPast = true); if (controller.currentBackStackEntry == form) controller.popBackStack() }
                 saved != null
             }
         }
         composable(TaskTrashRoute) { trash ->
             TaskTrash(tasks, scheduleSnackbar, { controller.backFrom(trash) },
-                onRestore = { id -> if (restoreTask(id)) showNotice("복원했어요.") },
-                onDelete = { id -> if (taskStore.permanentlyDelete(id)) taskReminders.cancel(id) },
-                onEmpty = { taskStore.emptyTrash { true }.forEach(taskReminders::cancel) })
+                onRestore = { id -> submit("task/$id", { taskStore.restore(id) }) { reserveTask(it); showNotice("복원했어요.") } },
+                onDelete = { id -> submit("task/$id", { taskStore.permanentlyDelete(id) }) { taskReminders.cancel(id) } },
+                onEmpty = { submit("empty", { taskStore.emptyTrash { true }.ifEmpty { null } }) { it.forEach(taskReminders::cancel) } })
         }
         composable(MainTab.Settings.route) { settingsEntry ->
             SettingsScreen(
+                onCategories = manageCategories,
                 onBack = { controller.backFrom(settingsEntry) },
                 bottomBar = bottomBar,
                 account = currentAccount,
@@ -412,7 +476,7 @@ internal fun SynapseNavigation(
             AppNotificationSettingsScreen(account.id, onBack = { controller.popBackStack() })
         }
         composable(SmsNotificationSettings) {
-            SmsNotificationSettingsScreen(onBack = { controller.popBackStack() })
+            SmsNotificationSettingsScreen(account.id, onBack = { controller.popBackStack() })
         }
         composable(MessageConnections) {
             MessageConnectionScreen(
@@ -473,10 +537,10 @@ internal fun SynapseNavigation(
                 source = source,
                 bottomBar = bottomBar,
                 onOpen = openDiscovery,
-                onAnalyzeMessage = { controller.navigate(TestMessageInput) { launchSingleTop = true } },
-                trashEntries = trashForSource(remember(trashEntries, tasks) { discoveryStore.trashEntries() }, source),
+                onAnalyzeMessage = if (isDebuggable) ({ controller.navigate(TestMessageInput) { launchSingleTop = true } }) else null,
+                trashEntries = trashForSource(remember(trashEntries, tasks, categories) { discoveryStore.trashEntries() }, source),
                 onRestore = { key ->
-                    if (controller.currentBackStackEntry != listEntry || !discoveryStore.restoreTrashEntry(key)) {
+                    if (controller.currentBackStackEntry != listEntry || persistChange { discoveryStore.restoreTrashEntry(key) } != true) {
                         false
                     } else {
                         refreshTrash()
@@ -486,7 +550,7 @@ internal fun SynapseNavigation(
                     }
                 },
                 onPermanentlyDelete = { key ->
-                    if (controller.currentBackStackEntry == listEntry && discoveryStore.permanentlyDelete(key)) {
+                    submit("trash/$key", { discoveryStore.permanentlyDelete(key) }) {
                         if (key.kind == TrashKind.Task) taskReminders.cancel(key.id)
                         refreshTrash()
                     }
@@ -495,7 +559,12 @@ internal fun SynapseNavigation(
                     if (controller.currentBackStackEntry == listEntry) {
                         val taskIds = trashForSource(discoveryStore.trashEntries(), source)
                             .filter { it.key.kind == TrashKind.Task }.map { it.key.id }
-                        if (discoveryStore.emptyTrash(source)) {
+                        if (pendingWrites.add("empty")) scope.launch {
+                            try {
+                                if (persistChange { discoveryStore.emptyTrash(source) } != true) writeFailure()
+                            } finally {
+                                pendingWrites.remove("empty")
+                            }
                             taskIds.forEach(taskReminders::cancel)
                             refreshTrash()
                         }
@@ -503,29 +572,31 @@ internal fun SynapseNavigation(
                 },
             )
         }
-        composable(TestMessageInput) { inputEntry ->
-            TestMessageInputScreen(onBack = { controller.popBackStack() }) { message ->
-                if (message.isNotBlank() && controller.currentBackStackEntry == inputEntry) {
-                    inputEntry.savedStateHandle[OriginalMessageKey] = message
-                    inputEntry.savedStateHandle[AnalysisDayKey] = LocalDate.now().toEpochDay()
-                    controller.navigate(TestMessageReview) { launchSingleTop = true }
+        if (isDebuggable) {
+            composable(TestMessageInput) { inputEntry ->
+                TestMessageInputScreen(onBack = { controller.popBackStack() }) { message ->
+                    if (message.isNotBlank() && controller.currentBackStackEntry == inputEntry) {
+                        inputEntry.savedStateHandle[OriginalMessageKey] = message
+                        inputEntry.savedStateHandle[AnalysisDayKey] = LocalDate.now().toEpochDay()
+                        controller.navigate(TestMessageReview) { launchSingleTop = true }
+                    }
                 }
             }
-        }
-        composable(TestMessageReview) { reviewEntry ->
-            val draft = controller.previousBackStackEntry?.savedStateHandle
-            val message = draft?.get<String>(OriginalMessageKey)
-                ?: return@composable SkipUnavailableDestination(controller, reviewEntry)
-            val referenceDate = draft.get<Long>(AnalysisDayKey)?.let(LocalDate::ofEpochDay)
-                ?: return@composable SkipUnavailableDestination(controller, reviewEntry)
-            TestMessageReviewScreen(message, referenceDate, onBack = { controller.popBackStack() }) { draft, reviewed, type, memo ->
-                val added = controller.currentBackStackEntry == reviewEntry &&
-                    discoveryStore.addTestDraft(message, reviewed, draft, LocalDateTime.now(), type, memo)
-                if (added) {
-                    testMessages = discoveryStore.testMessages()
-                    controller.popBackStack(DiscoveryListRoute, inclusive = false)
+            composable(TestMessageReview) { reviewEntry ->
+                val draft = controller.previousBackStackEntry?.savedStateHandle
+                val message = draft?.get<String>(OriginalMessageKey)
+                    ?: return@composable SkipUnavailableDestination(controller, reviewEntry)
+                val referenceDate = draft.get<Long>(AnalysisDayKey)?.let(LocalDate::ofEpochDay)
+                    ?: return@composable SkipUnavailableDestination(controller, reviewEntry)
+                TestMessageReviewScreen(message, referenceDate, onBack = { controller.popBackStack() }) { draft, reviewed, type, memo ->
+                    val added = controller.currentBackStackEntry == reviewEntry &&
+                        persistChange { discoveryStore.addTestDraft(message, reviewed, draft, LocalDateTime.now(), type, memo) } == true
+                    if (added) {
+                        testMessages = discoveryStore.testMessages()
+                        controller.popBackStack(DiscoveryListRoute, inclusive = false)
+                    }
+                    added
                 }
-                added
             }
         }
         composable("$DiscoveryDetail/{$DiscoveryId}") { detailEntry ->
@@ -553,7 +624,11 @@ internal fun SynapseNavigation(
                     else controller.navigate("$DiscoveryEdit/${Uri.encode(item.id)}") { launchSingleTop = true }
                 },
                 onDelete = {
-                    if (controller.currentBackStackEntry == detailEntry && discoveryStore.deleteDiscovery(item.id)) {
+                    submit("delete/${item.id}", {
+                        discoveryStore.deleteDiscovery(item.id).also { deleted ->
+                            if (deleted) cancelNotice("${account.id}/${item.id}")
+                        }
+                    }) {
                         refreshTrash()
                         controller.popBackStack()
                     }
@@ -566,10 +641,10 @@ internal fun SynapseNavigation(
                 ?: return@composable SkipUnavailableDestination(controller, editEntry)
             TestMessageReviewScreen(item.message, item.discoveredAt.toLocalDate(), { controller.popBackStack() }, item) { draft, _, type, memo ->
                 val saved = controller.currentBackStackEntry == editEntry &&
-                    discoveryStore.updateDiscoveryDraft(item.id, draft, memo, type)
+                    persistChange { discoveryStore.updateDiscoveryDraft(item.id, draft, memo, type) } == true
                 if (saved) {
                     refreshTrash()
-                    controller.popBackStack()
+                    if (controller.currentBackStackEntry == editEntry) controller.popBackStack()
                 }
                 saved
             }
@@ -581,11 +656,18 @@ internal fun SynapseNavigation(
             val draft = item.details
             TaskForm(TaskInput(draft.title, draft.date, draft.time, memo = item.memo), editing = false,
                 onBack = { controller.popBackStack() }) { input ->
-                val saved = if (controller.currentBackStackEntry == form) discoveryStore.addTaskFromDiscovery(item.id, input) else null
+                val saved = if (controller.currentBackStackEntry == form) persistChange { discoveryStore.addTaskFromDiscovery(item.id, input) } else null
                 saved?.let {
                     reserveTask(it, showPast = true)
-                    controller.popBackStack("$DiscoveryDetail/{$DiscoveryId}", inclusive = true)
-                    selectTab(MainTab.Tasks)
+                    if (controller.previousBackStackEntry?.destination?.route == MainTab.Today.route) {
+                        tasks = taskStore.entries()
+                        lastRegisteredId = item.id
+                        registeredCardFocus = item.id
+                        controller.popBackStack()
+                    } else {
+                        controller.popBackStack("$DiscoveryDetail/{$DiscoveryId}", inclusive = true)
+                        selectTab(MainTab.Tasks)
+                    }
                 }
                 saved != null
             }
@@ -600,13 +682,18 @@ internal fun SynapseNavigation(
                 registered = item.id in scheduleSnapshot.registeredIds,
                 onBack = { controller.popBackStack() },
                 onSave = { event, reminder ->
-                    if (controller.currentBackStackEntry == registrationEntry) {
-                        val savedEvent = discoveryStore.register(item.id, event, reminder, item.source)
-                            ?: return@DiscoveryRegistrationScreen
+                    submit("register/$id", { discoveryStore.register(item.id, event, reminder, item.source) }) { savedEvent ->
                         refreshScheduleReminder(item.id)
-                        scheduleFocus = savedEvent.date.toEpochDay()
-                        controller.popBackStack("$DiscoveryDetail/{$DiscoveryId}", inclusive = true)
-                        selectTab(MainTab.Schedule)
+                        if (controller.previousBackStackEntry?.destination?.route == MainTab.Today.route) {
+                            scheduleSnapshot = discoveryStore.scheduleSnapshot()
+                            lastRegisteredId = item.id
+                            registeredCardFocus = item.id
+                            controller.popBackStack()
+                        } else {
+                            scheduleFocus = savedEvent.date.toEpochDay()
+                            controller.popBackStack("$DiscoveryDetail/{$DiscoveryId}", inclusive = true)
+                            selectTab(MainTab.Schedule)
+                        }
                     }
                 },
             )
@@ -620,8 +707,7 @@ internal fun SynapseNavigation(
                 date = LocalDate.ofEpochDay(epochDay),
                 onBack = { controller.popBackStack() },
                 onSave = { event, reminder ->
-                    if (controller.currentBackStackEntry == createEntry) {
-                        val saved = discoveryStore.addManualSchedule(event, reminder)
+                    submit("newSchedule", { discoveryStore.addManualSchedule(event, reminder) }) { saved ->
                         refreshScheduleReminder(saved.id)
                         scheduleFocus = saved.event.date.toEpochDay()
                         controller.navigate("$ScheduleDetail/${Uri.encode(saved.id)}") {
@@ -644,8 +730,14 @@ internal fun SynapseNavigation(
                 onBack = { controller.popBackStack() },
                 onEdit = { editSchedule(schedule.id) },
                 onDelete = {
-                    if (controller.currentBackStackEntry == scheduleEntry && discoveryStore.deleteSchedule(schedule.id)) {
-                        reminders.cancel(schedule.id)
+                    submit("delete/${schedule.id}", {
+                        discoveryStore.deleteSchedule(schedule.id).also { deleted ->
+                            if (deleted) {
+                                reminders.cancel(schedule.id)
+                                cancelNotice("${account.id}/registered/${schedule.id}")
+                            }
+                        }
+                    }) {
                         refreshTrash()
                         controller.popBackStack()
                     }
@@ -661,7 +753,7 @@ internal fun SynapseNavigation(
                 reminder = schedule.reminder?.option ?: ReminderOption.None,
                 onBack = { controller.popBackStack() },
                 onSave = { event, reminder ->
-                    if (controller.currentBackStackEntry == editEntry && discoveryStore.updateSchedule(schedule.id, event, reminder)) {
+                    submit("edit/${schedule.id}", { discoveryStore.updateSchedule(schedule.id, event, reminder) }) {
                         refreshScheduleReminder(schedule.id)
                         if (event.date != schedule.event.date) scheduleFocus = event.date.toEpochDay()
                         controller.popBackStack()
@@ -669,6 +761,7 @@ internal fun SynapseNavigation(
                 },
             )
         }
+    }
     }
 }
 
@@ -723,7 +816,7 @@ internal fun BottomBar(selectedTab: MainTab, onSelect: (MainTab) -> Unit) {
                                 fontSize = 11.sp,
                                 lineHeight = 14.sp,
                                 style = TextStyle(
-                                    fontFamily = FontFamily.SansSerif,
+                                    fontFamily = SuitFontFamily,
                                     letterSpacing = 0.sp,
                                     platformStyle = PlatformTextStyle(includeFontPadding = false),
                                 ),

@@ -1,5 +1,8 @@
 package com.example.synapse.feature.discovery
 
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
@@ -59,8 +62,10 @@ internal fun TestMessageReviewScreen(
     referenceDate: LocalDate,
     onBack: () -> Unit,
     item: DiscoveryItem? = null,
-    onSave: (ExtractedSchedule, String, DiscoveryType, String) -> Boolean,
+    onSave: suspend (ExtractedSchedule, String, DiscoveryType, String) -> Boolean,
 ) {
+    val scope = rememberCoroutineScope()
+    var writing by remember { mutableStateOf(false) }
     val analysis = remember(original, referenceDate) { analyzeTestMessage(original, referenceDate) }
     val result = item?.details ?: analysis.draft
     val initialType = item?.type ?: analysis.type
@@ -99,18 +104,29 @@ internal fun TestMessageReviewScreen(
     DiscoveryPage(if (item == null) "분석 결과 확인" else "발견 정보 수정", requestBack, actions = {
         ScheduleActionButton(
             if (item == null) "AI 발견에 추가" else "저장",
-            enabled = title.isNotBlank() && (isTask || date != null && time != null) && !duplicate,
+            enabled = title.isNotBlank() && (isTask || date != null && time != null) && !writing,
             onClick = {
                 if (isTask || date != null && time != null) {
                     focus.clearFocus()
-                    duplicate = !onSave(ExtractedSchedule(title.trim(), date, time, if (isTask) "" else place.trim()), reviewed, type, memo)
+                    if (!writing) {
+                        writing = true
+                        scope.launch {
+                            try {
+                                duplicate = !onSave(ExtractedSchedule(title.trim(), date, time, if (isTask) "" else place.trim()), reviewed, type, memo)
+                            } catch (_: java.io.IOException) {
+                                duplicate = true
+                            } finally {
+                                writing = false
+                            }
+                        }
+                    }
                 }
             },
         )
     }) {
         Text(
             when {
-                duplicate -> "이미 추가된 메시지예요. 기존 발견 정보와 등록 상태를 유지했어요."
+                duplicate -> "이미 추가된 메시지이거나 저장하지 못했어요. 등록 상태를 확인해 주세요."
                 title.isBlank() || !isTask && (date == null || time == null) -> "제목, 날짜, 시간 중 비어 있는 항목을 직접 입력해 주세요."
                 else -> "추출한 정보를 확인하고 필요한 내용을 수정해 주세요."
             },

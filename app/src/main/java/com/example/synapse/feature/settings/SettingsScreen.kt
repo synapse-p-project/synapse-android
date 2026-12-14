@@ -40,7 +40,7 @@ import com.example.synapse.feature.auth.AuthUser
 
 private val Ink: Color
     @Composable get() = MaterialTheme.colorScheme.onSurface
-private val Chevron: Color
+internal val Chevron: Color
     @Composable get() = synapseColor(Color(0xFF9AA0B4), Color(0xFFA9B1CE))
 
 private data class SettingsItem(val label: String, val icon: SettingsIcon, val value: String? = null)
@@ -102,6 +102,7 @@ private val ServiceSettings = listOf(
     SettingsItem("알림 설정", SettingsIcon.Bell),
     SettingsItem("메시지 연결", SettingsIcon.Link),
     SettingsItem("AI 발견 알림", SettingsIcon.Spark),
+    SettingsItem("카테고리 관리", SettingsIcon.User),
     SettingsItem("테마", SettingsIcon.Moon),
 )
 
@@ -117,6 +118,7 @@ internal fun SettingsScreen(
     onBack: () -> Unit,
     account: AuthUser,
     onAccount: () -> Unit,
+    onCategories: () -> Unit,
     onNotifications: () -> Unit,
     onMessageConnection: () -> Unit,
     onDiscoveryNotifications: () -> Unit,
@@ -144,6 +146,7 @@ internal fun SettingsScreen(
             SettingsAccountCard(account.displayName, account.accountLabel, account.displayName.take(1), onAccount)
             SettingsGroup("서비스 설정", ServiceSettings) { icon ->
                 when (icon) {
+                    SettingsIcon.User -> onCategories
                     SettingsIcon.Bell -> onNotifications
                     SettingsIcon.Link -> onMessageConnection
                     SettingsIcon.Spark -> onDiscoveryNotifications

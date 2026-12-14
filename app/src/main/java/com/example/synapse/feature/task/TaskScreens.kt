@@ -1,5 +1,6 @@
 package com.example.synapse.feature.task
 
+import com.example.synapse.feature.category.*
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
@@ -13,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.synapse.feature.discovery.*
 import com.example.synapse.feature.schedule.ScheduleActionButton
+import com.example.synapse.feature.schedule.ScheduleModeSwitch
 import com.example.synapse.feature.schedule.ScheduleDateDialog
 import com.example.synapse.feature.schedule.ScheduleTimeDialog
 import com.example.synapse.feature.schedule.rememberDiscardableBack
@@ -110,10 +113,17 @@ internal fun TaskCard(task: TaskEntry, now: java.time.LocalDateTime, onOpen: () 
                     if (showType) TaskTypeBadge()
                     if (task.source != null) DiscoveryBadge("AI 발견")
                 }
+                CategoryLabel(task.categoryId)
                 LineIcon("chevron", TaskMuted, Modifier.padding(horizontal = 4.dp).size(15.dp))
             }
         }
     }
+}
+
+internal fun TaskProgress.summaryText(): String = when {
+    total == 0 -> "오늘 등록된 할 일이 없어요."
+    remaining == 0 -> "오늘의 할 일을 모두 완료했어요!"
+    else -> "아직 ${remaining}개의 할 일이 남았어요."
 }
 
 @Composable
@@ -166,11 +176,13 @@ private enum class TaskFilter(val label: String) { All("전체"), Pending("미�
 
 @Composable
 internal fun TaskListScreen(tasks: List<TaskEntry>, snackbar: SnackbarHostState, bottomBar: @Composable () -> Unit,
-    onBack: () -> Unit, onAdd: () -> Unit, onTrash: () -> Unit, onOpen: (String) -> Unit, onToggle: (String) -> Unit) {
+    onCategories: () -> Unit, onBack: () -> Unit, onAdd: () -> Unit, onTrash: () -> Unit, onOpen: (String) -> Unit, onToggle: (String) -> Unit) {
     val now = rememberDeviceDateTime()
     var filter by rememberSaveable { mutableStateOf(TaskFilter.All) }
-    val pending = remember(tasks) { pendingTasks(tasks) }
-    val completed = remember(tasks) { completedTasks(tasks) }
+    var category by rememberCategoryFilter()
+    val visible = remember(tasks, category) { tasksInCategory(tasks, category) }
+    val pending = remember(visible) { pendingTasks(visible) }
+    val completed = remember(visible) { completedTasks(visible) }
     Scaffold(topBar = {
         ScreenHeader("할 일", onBack, action = {
             IconButton(onAdd, Modifier.semantics { contentDescription = "할 일 추가" },
@@ -184,13 +196,20 @@ internal fun TaskListScreen(tasks: List<TaskEntry>, snackbar: SnackbarHostState,
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
             ProgressCard(taskProgress(tasks, now.toLocalDate()))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                TaskFilter.entries.forEach { option ->
-                    DiscoveryFilterChip(option.label, filter == option, compact = true,
-                        modifier = Modifier.weight(1f), constrained = true) { filter = option }
+                horizontalArrangement = Arrangement.SpaceBetween) {
+                CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) {
+                    ScheduleModeSwitch(
+                        labels = TaskFilter.entries.map { it.label },
+                        selectedIndex = filter.ordinal,
+                        modifier = Modifier.weight(1f, fill = false).width(228.dp),
+                        allowWrapping = true,
+                    ) { filter = TaskFilter.entries[it] }
                 }
-                TrashFilterChip(active = false, onClick = onTrash)
+                IconButton(onTrash, Modifier.size(48.dp).semantics { contentDescription = "휴지통" }) {
+                    TrashIcon(MaterialTheme.colorScheme.primary, Modifier.size(20.dp))
+                }
             }
+            CategoryFilters(category, { category = it }, onCategories)
             val empty = filter == TaskFilter.All && pending.isEmpty() && completed.isEmpty()
             if (empty) {
                 TaskEmptyState("등록된 할 일이 없어요.")
@@ -218,7 +237,9 @@ private fun TaskEmptyState(title: String) {
 }
 
 @Composable
-internal fun TaskForm(initial: TaskInput, editing: Boolean, onBack: () -> Unit, onSave: (TaskInput) -> Boolean) {
+internal fun TaskForm(initial: TaskInput, editing: Boolean, onBack: () -> Unit, onSave: suspend (TaskInput) -> Boolean) {
+    val saveScope = rememberCoroutineScope()
+    var writing by remember { mutableStateOf(false) }
     var title by rememberSaveable { mutableStateOf(initial.title) }
     var day by rememberSaveable { mutableStateOf(initial.date?.toEpochDay()) }
     var minute by rememberSaveable { mutableStateOf(initial.time?.toSecondOfDay()?.div(60)) }
@@ -229,7 +250,8 @@ internal fun TaskForm(initial: TaskInput, editing: Boolean, onBack: () -> Unit, 
     var saved by rememberSaveable { mutableStateOf(false) }
     val date = day?.let(LocalDate::ofEpochDay)
     val time = minute?.let { LocalTime.of(it / 60, it % 60) }
-    val input = TaskInput(title, date, time, reminder, memo)
+    var category by rememberSaveable { mutableStateOf(initial.categoryId) }
+    val input = TaskInput(title, date, time, reminder, memo, category)
     val back = rememberDiscardableBack(input != initial && !saved, onBack)
     val focus = LocalFocusManager.current
     BackHandler(onBack = back)
@@ -265,14 +287,19 @@ internal fun TaskForm(initial: TaskInput, editing: Boolean, onBack: () -> Unit, 
     }
     DiscoveryPage(if (editing) "할 일 수정" else "할 일 등록", back, actions = {
         ScheduleActionButton("저장", enabled = input.valid && !saved, onClick = {
-            if (!saved) {
+            if (!saved && !writing) {
                 focus.clearFocus()
-                saved = onSave(input)
-                if (!saved) warning = "저장하지 못했어요. 입력이나 등록 상태를 확인해 주세요."
+                writing = true
+                saveScope.launch {
+                    saved = onSave(input)
+                    writing = false
+                    if (!saved) warning = "저장하지 못했어요. 입력이나 등록 상태를 확인해 주세요."
+                }
             }
         })
     }) {
         EditField("할 일 제목", title, { title = it }, validationMessage = "제목을 입력해 주세요.".takeIf { title.isBlank() })
+        CategoryField(category) { category = it }
         PickerField("마감 날짜", date?.format(TaskDateFormat) ?: "날짜를 선택해 주세요", "calendar",
             validationMessage = "마감 날짜를 입력해 주세요.".takeIf { date == null }) { focus.clearFocus(); picker = "date" }
         PickerField("마감 시간", time?.format(DiscoveryTimeLabel) ?: "시간 미정", "clock") { focus.clearFocus(); picker = "time" }
@@ -309,7 +336,10 @@ internal fun TaskDetail(task: TaskEntry, snackbar: SnackbarHostState, onBack: ()
         RecordEditButton("할 일 수정", onEdit)
         RecordDeleteButton("할 일 삭제") { confirm = true }
     }) {
-        TaskTypeBadge()
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TaskTypeBadge()
+            CategoryLabel(task.categoryId, detail = true)
+        }
         if (task.source != null) DiscoveryBadge("AI 발견")
         Text(task.title, fontSize = 23.sp, fontWeight = FontWeight.Bold,
             textDecoration = if (task.completed) TextDecoration.LineThrough else TextDecoration.None)

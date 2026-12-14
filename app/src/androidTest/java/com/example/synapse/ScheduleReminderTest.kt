@@ -64,8 +64,9 @@ class ScheduleReminderTest {
         compose.onNodeWithText("확인").performClick()
         compose.onNodeWithText("일정에 등록하기").assertIsNotEnabled()
         compose.onNodeWithText("취소").performClick()
-        compose.onNodeWithText("작성 중인 내용을 저장하지 않고 나가시겠어요?").assertIsDisplayed()
-        compose.onNodeWithText("계속 작성").performClick()
+        compose.onNodeWithText("작성을 그만할까요?").assertIsDisplayed()
+        compose.onNodeWithText("작성 중인 내용은 저장되지 않아요.").assertIsDisplayed()
+        compose.onNodeWithText("계속 작성하기").performClick()
         compose.onNodeWithText("1시간 전").assertIsDisplayed()
     }
 
